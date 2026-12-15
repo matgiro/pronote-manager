@@ -21,6 +21,7 @@ class Child:
     ent: str | None = "ent_auvergnerhonealpe"
     child_name: str | None = None  # nom de l'enfant tel qu'affiché dans Pronote
     credentials_prefix: str = "PRONOTE"
+    revision: bool = False  # interros, cours PDF résumés et questions de révision
 
     @property
     def username(self) -> str:
@@ -61,6 +62,13 @@ class Settings:
     grades_days: int = 14
     data_dir: Path = Path("data")
     notifications: Notifications = field(default_factory=Notifications)
+    # Préparation des interros (enfants avec revision: true)
+    tests_days: int = 21             # interros repérées sur N jours
+    courses_days: int = 60           # cours PDF récupérés sur les N derniers jours
+    questions_days_before: int = 4   # questions préparées N jours avant l'interro
+    ai_max_per_run: int = 5          # résumés de PDF au plus par passage
+    revision_level: str = "collège"
+    public_url: str | None = None    # adresse du tableau de bord, pour les liens des notifications
 
 
 def _env(name: str) -> str:
@@ -82,6 +90,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
             ent=c.get("ent", "ent_auvergnerhonealpe") or None,
             child_name=c.get("child_name") or None,
             credentials_prefix=c.get("credentials", "PRONOTE"),
+            revision=bool(c.get("revision", False)),
         )
         for c in raw.get("children", [])
     ]
@@ -103,6 +112,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         mail_to=mail_to,
     )
 
+    rev = raw.get("revision", {}) or {}
     return Settings(
         children=children,
         timezone=raw.get("timezone", "Europe/Paris"),
@@ -112,4 +122,10 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         grades_days=int(raw.get("grades_days", 14)),
         data_dir=Path(os.environ.get("PRONOTE_DATA_DIR") or raw.get("data_dir", "data")),
         notifications=notifications,
+        tests_days=int(rev.get("tests_days", 21)),
+        courses_days=int(rev.get("courses_days", 60)),
+        questions_days_before=int(rev.get("questions_days_before", 4)),
+        ai_max_per_run=int(rev.get("ai_max_per_run", 5)),
+        revision_level=str(rev.get("level", "collège")),
+        public_url=os.environ.get("PUBLIC_URL") or raw.get("public_url"),
     )
