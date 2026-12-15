@@ -231,20 +231,66 @@ def fetch_informations(client: Any, today: dt.date, days: int, max_items: int,
         try:
             content, attachments = inline.get(entry["id"], ("", []))
             if not content:
-                try:
-                    content = info.content
-                except Exception as exc:
-                    log.warning("Texte de l'information « %s » illisible : %s: %s", entry["title"], type(exc).__name__, exc)
-            if not attachments:
-                try:
-                    attachments = list(info.attachments)
-                except Exception:
-                    attachments = []
+                detail = information_detail(client, entry["id"])
+                if detail.get("text") or detail.get("attachments"):
+                    content = detail["text"]
+                    attachments = attachments or detail["attachments"]
+                else:
+                    try:  # méthode de pronotepy, en dernier recours
+                        content = info.content
+                        attachments = attachments or list(info.attachments)
+                    except Exception as exc:
+                        log.warning("Texte de l'information « %s » illisible : %s ; %s: %s", entry["title"],
+                                    detail.get("errors"), type(exc).__name__, exc)
             entry["content"] = _clean_text(html_to_text(str(content or "")))[:MAX_MESSAGE_CHARS]
             entry["attachments"] = [_keep_attachment(client, a, files_dir, entry["id"]) for a in attachments]
         except Exception as exc:
             log.warning("Information « %s » incomplète : %s: %s", entry["title"], type(exc).__name__, exc)
     return result
+
+
+def _detail_variants(client: Any) -> list[tuple[str, dict]]:
+    """Destinataires possibles de la requête de détail. pronotepy envoie l'identifiant du
+    compte connecté ; sur un compte parent, Pronote attend parfois celui de l'enfant."""
+    variants = []
+    info_id = getattr(getattr(client, "info", None), "id", None)
+    child = getattr(client, "_selected_child", None)
+    if child is not None:
+        variants += [("enfant/4", {"N": child.id, "G": 4}), ("enfant/3", {"N": child.id, "G": 3})]
+    if info_id:
+        variants.append(("compte/4", {"N": info_id, "G": 4}))
+    return variants
+
+
+def information_detail(client: Any, info_id: str, debug: bool = False) -> dict:
+    """Texte et pièces jointes d'une information, par la requête de détail de Pronote."""
+    errors = []
+    for name, public in _detail_variants(client):
+        try:
+            resp = client.post("PageActualites", 8, {
+                "actualite": {"N": info_id, "genrePublic": 4, "public": public},
+                "genreRequeteActualite": 1, "modeAffActu": 0,
+            })
+            data = resp["dataSec"]["data"]
+            questions = ((data.get("detailsActualite") or {}).get("listeQuestions") or {}).get("V", [])
+            texts = [str((q.get("texte") or {}).get("V") or "") for q in questions]
+            attachments = []
+            for q in questions:
+                for pj in (q.get("listePiecesJointes") or {}).get("V", []):
+                    try:
+                        attachments.append(pronotepy.dataClasses.Attachment(client, pj))
+                    except Exception:
+                        pass
+            text = "\n\n".join(t for t in texts if t)
+            if text or attachments:
+                result = {"variant": name, "text": text, "attachments": attachments, "errors": errors}
+                if debug:
+                    result["raw_keys"] = sorted(data)
+                return result
+            errors.append(f"{name}: vide (clés {sorted(data)})" if debug else f"{name}: vide")
+        except Exception as exc:
+            errors.append(f"{name}: {type(exc).__name__}: {exc}")
+    return {"text": "", "attachments": [], "errors": errors}
 
 
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024

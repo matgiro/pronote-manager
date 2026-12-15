@@ -304,6 +304,35 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             raise HTTPException(404, "Pièce jointe introuvable")
         return FileResponse(path, filename=name, content_disposition_type="inline")
 
+    @app.get("/api/debug/informations/{child_id}")
+    def debug_informations(child_id: str):
+        """Diagnostic : ce que Pronote renvoie pour les informations de cet enfant."""
+        child = next((c for c in settings.children if c.id == child_id), None)
+        if child is None:
+            raise HTTPException(404, "Enfant inconnu")
+        client = service.client_factory(child)
+        out: dict = {"client": type(client).__name__}
+        try:
+            resp = client.post("PageActualites", 8, {"modesAffActus": {"_T": 26, "V": "[0..3]"}})
+            modes = resp["dataSec"]["data"]["listeModesAff"]
+            raws = [r for m in modes for r in (m.get("listeActualites") or {}).get("V", [])]
+            out["liste"] = len(raws)
+            if raws:
+                first = raws[0]
+                out["premier_cles"] = sorted(first)
+                out["premier"] = {k: v for k, v in first.items() if k in ("N", "L", "listeQuestions", "genrePublic", "public", "elementsPublic")}
+        except Exception as exc:
+            out["liste_erreur"] = f"{type(exc).__name__}: {exc}"
+            raws = []
+        details = []
+        for r in raws[:2]:
+            d = fetcher.information_detail(client, str(r.get("N")), debug=True)
+            details.append({"titre": r.get("L"), "variante": d.get("variant"), "texte": (d.get("text") or "")[:300],
+                            "pj": [a.name for a in d.get("attachments", [])], "erreurs": d.get("errors"),
+                            "cles": d.get("raw_keys")})
+        out["details"] = details
+        return out
+
     @app.get("/api/daily/status")
     def daily_status():
         snap = service.store.snapshot()
