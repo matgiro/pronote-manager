@@ -43,24 +43,58 @@ def test_find_tests():
     assert "suites" in tests[1]["description"]
 
 
-def lesson_content(files):
-    return NS(title="Chapitre 4 : les suites", description="Cours + exercices", files=files)
+def raw_item(subject, date, contents, travail=()):
+    """Élément du cahier de textes tel que Pronote le renvoie (simplifié)."""
+    pj = lambda files: {"_T": 24, "V": [{"N": n, "L": n, "G": g} for n, g in files]}
+    return {
+        "Matiere": {"V": {"L": subject}}, "Date": {"V": date},
+        "listeContenus": {"V": [{"L": title, "ListePieceJointe": pj(files)} for title, files in contents]},
+        "ListeTravailAFaire": {"V": [{"ListePieceJointe": pj(travail)}]},
+    }
+
+
+FILES = {"WS2": PDF + b"ws2", "WS3": PDF + b"ws3", "WS4.PDF": PDF + b"ws4", "photo.jpg": b"jpeg",
+         "Cours suites.pdf": PDF + b"suites", "fiche-suites.pdf": PDF}
 
 
 def test_harvest_courses(tmp_path):
     client = FakeClient(TODAY)
-    lessons_week = [NS(id="C1", start=dt.datetime(2026, 12, 14, 8), subject=subj("Mathématiques"))]
-    client.lessons = lambda a, b: lessons_week
-    files = [NS(type=1, name="cours suites.pdf", data=PDF + b"1"),
-             NS(type=0, name="https://exemple.fr", data=b""),            # lien : ignoré
-             NS(type=1, name="photo.jpg", data=b"jpeg")]                  # pas un PDF
+    client.start_day = dt.datetime(2026, 9, 1)
+    weeks = []
+
+    def week_items(c, week):
+        weeks.append(week)
+        if week != 1:
+            return []
+        return [
+            raw_item("ANGLAIS LV1", "08/12/2026 10:00:00",
+                     [("Unit 3 - worksheets", [("WS2", 1), ("WS3", 1)]),       # 2e contenu ignoré avant
+                      ("Correction", [("WS4.PDF", 1), ("https://youtu.be/x", 0)])],
+                     travail=[("photo.jpg", 1)]),
+            raw_item("MATHEMATIQUES", "09/12/2026 08:00:00", [("Suites", [("Cours suites.pdf", 1)])]),
+        ]
+
+    downloads = []
+
+    def download(c, att):
+        downloads.append(att.name)
+        return FILES[att.name]
+
+    make = lambda c, raw: NS(id=raw["N"], name=raw["L"], type=raw["G"], url=raw["L"])
     lib = CourseLibrary(tmp_path, "college")
-    added = harvest_courses(client, lib, TODAY, 7, week_contents=lambda c, w: {"C1": lesson_content(files)})
-    assert added == 2  # le PDF du cours + la fiche jointe au devoir
-    assert harvest_courses(client, lib, TODAY, 7, week_contents=lambda c, w: {"C1": lesson_content(files)}) == 0
-    maths = lib.for_subject("MATHEMATIQUES")
-    assert {f["name"] for f in maths} == {"cours suites.pdf", "fiche-suites.pdf"}
-    assert (tmp_path / "courses/college/mathematiques/2026-12-14_cours_suites.pdf").exists()
+    client.get_week = lambda d: 1 if d >= dt.date(2026, 12, 7) else 0
+    added = harvest_courses(client, lib, TODAY, 0, week_items=week_items, make_attachment=make, download=download)
+    assert added == 5  # WS2, WS3, WS4, le cours de maths et la fiche jointe au devoir
+    assert len(weeks) == 16  # toutes les semaines depuis la rentrée
+    english = lib.for_subject("Anglais LV1")
+    assert sorted(f["name"] for f in english) == ["WS2", "WS3", "WS4.PDF"]
+    assert (tmp_path / "courses/college/anglais-lv1/2026-12-08_WS2.pdf").exists()
+    assert lib.data["seen"]["photo.jpg|photo.jpg"]["status"] == "pas un PDF"
+
+    # Second passage : seules les 3 dernières semaines sont redemandées, rien n'est retéléchargé
+    weeks.clear(); downloads.clear()
+    assert harvest_courses(client, lib, TODAY, 0, week_items=week_items, make_attachment=make, download=download) == 0
+    assert len(weeks) == 3 and downloads == []
 
 
 def test_process_summaries_questions_and_notifications(settings, monkeypatch):

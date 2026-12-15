@@ -141,8 +141,10 @@ actualisation, l'application :
    surveillé » dans l'emploi du temps, et travail à faire qui parle d'interro,
    de contrôle, de DS, d'évaluation, de QCM… Chaque nouvelle interro déclenche
    une notification, et le résumé du soir rappelle celles de la semaine ;
-2. **récupère les cours en PDF** joints au cahier de textes et aux devoirs
-   (60 derniers jours), rangés par matière dans
+2. **récupère tous les PDF envoyés par les profs** depuis la rentrée : pièces
+   jointes de tous les contenus du cahier de textes, du travail à faire et des
+   devoirs, quel que soit le nom du fichier (« WS2 », « fiche.PDF »…), rangés
+   par matière dans
    `/DATA/AppData/pronote-manager/data/courses/<enfant>/<matière>/` ;
 3. **fait résumer chaque PDF par Claude** en fiche de révision (5 par passage
    au plus ; un PDF scanné est lu directement par Claude) ;

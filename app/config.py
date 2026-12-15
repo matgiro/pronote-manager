@@ -69,7 +69,7 @@ class Settings:
     notifications: Notifications = field(default_factory=Notifications)
     # Préparation des interros (enfants avec revision: true)
     tests_days: int = 21             # interros repérées sur N jours
-    courses_days: int = 60           # cours PDF récupérés sur les N derniers jours
+    courses_days: int = 0            # cours PDF récupérés sur N jours (0 = depuis la rentrée)
     questions_days_before: int = 4   # questions préparées N jours avant l'interro
     ai_max_per_run: int = 5          # résumés de PDF au plus par passage
     revision_level: str = "collège"
@@ -133,7 +133,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         data_dir=Path(os.environ.get("PRONOTE_DATA_DIR") or raw.get("data_dir", "data")),
         notifications=notifications,
         tests_days=int(rev.get("tests_days", 21)),
-        courses_days=int(rev.get("courses_days", 60)),
+        courses_days=int(rev.get("courses_days", 0)),
         questions_days_before=int(rev.get("questions_days_before", 4)),
         ai_max_per_run=int(rev.get("ai_max_per_run", 5)),
         revision_level=str(rev.get("level", "collège")),
