@@ -27,6 +27,25 @@ Les données viennent de [pronotepy](https://github.com/bain3/pronotepy), une
 bibliothèque non officielle : un changement de Pronote ou de l'ENT peut casser
 la connexion jusqu'à la mise à jour de la bibliothèque.
 
+## Installation facile avec CasaOS (recommandée, comme Rameur)
+
+Aucune ligne de commande :
+
+1. CasaOS → **Fichiers** → `DATA` → `AppData` → crée le dossier `pronote-manager`
+   → dépose-y **pronote-manager.zip** (sans le décompresser) et **config.yaml**
+   (rempli avec les adresses Pronote, voir ci-dessous).
+2. CasaOS → **App Store** → **+** → **Installer une appli personnalisée** →
+   **Importer** → colle le contenu de `deploy/docker-compose.casaos.yml`.
+   Avant **Installer**, remplis `PRONOTE_USERNAME` et `PRONOTE_PASSWORD`
+   (identifiants ENT parent) dans les variables d'environnement.
+3. Le premier démarrage prend 2 à 4 minutes. Ensuite :
+   `http://<IP-du-CasaOS>:8085/settings` → colle le jeton Claude → **Tester**.
+
+**Mise à jour** : remplace `pronote-manager.zip` dans le même dossier et
+redémarre l'appli dans CasaOS. Les données (`data/`) sont conservées.
+
+L'installation manuelle ci-dessous (git + docker compose) reste possible.
+
 ## 1. Préparer la configuration
 
 Il faut l'adresse de l'**espace parents Pronote** de chaque établissement :
