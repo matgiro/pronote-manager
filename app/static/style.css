@@ -1,0 +1,45 @@
+:root { --bg:#f5f6f8; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#2f6fde; --ok:#1a7f4b; --warn:#b45309; --bad:#b42318; --soft:#eef3fd; }
+@media (prefers-color-scheme: dark) { :root { --bg:#14171c; --card:#1d2129; --text:#e7e9ee; --muted:#9aa1ad; --line:#2c313b; --accent:#7aa7ff; --ok:#4cc38a; --warn:#f0a44b; --bad:#ff7b72; --soft:#1f2a3d; } }
+* { box-sizing:border-box; }
+body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+header { display:flex; align-items:center; justify-content:space-between; gap:.75rem; padding:.9rem 1rem; flex-wrap:wrap; }
+header h1 { font-size:1.2rem; margin:0; }
+header small { color:var(--muted); }
+nav { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+nav a { color:var(--accent); text-decoration:none; font-size:.92rem; }
+button, .btn { font:inherit; padding:.45rem .9rem; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button:disabled { opacity:.6; cursor:wait; }
+main { display:grid; grid-template-columns:repeat(auto-fit, minmax(330px, 1fr)); gap:1rem; padding:0 1rem 2rem; align-items:start; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:1rem; min-width:0; }
+.card h2 { margin:0 0 .2rem; font-size:1.15rem; display:flex; justify-content:space-between; align-items:baseline; gap:.5rem; }
+.meta, .date { color:var(--muted); font-size:.82rem; }
+.badge { background:var(--accent); color:#fff; border-radius:999px; padding:.05rem .55rem; font-size:.75rem; white-space:nowrap; }
+.error { background:color-mix(in srgb, var(--bad) 12%, transparent); color:var(--bad); padding:.5rem .7rem; border-radius:8px; font-size:.88rem; margin:.5rem 0; }
+.hint { background:var(--soft); padding:.6rem .8rem; border-radius:10px; margin:0 1rem 1rem; font-size:.92rem; }
+.empty { color:var(--muted); font-style:italic; }
+.summary { background:var(--soft); border-radius:12px; padding:.2rem .9rem .7rem; margin:.7rem 0; }
+.summary h4 { margin:.7rem 0 .2rem; font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; color:var(--accent); }
+.summary p { margin:.2rem 0; }
+.summary ul { margin:.2rem 0; padding-left:1.1rem; }
+.summary li { margin:.15rem 0; }
+.summary .foot { display:flex; justify-content:space-between; align-items:center; gap:.5rem; margin-top:.6rem; }
+.pending { color:var(--muted); padding:.6rem 0; }
+.pending::before { content:""; display:inline-block; width:.8rem; height:.8rem; margin-right:.5rem; border:2px solid var(--accent); border-right-color:transparent; border-radius:50%; animation:spin 1s linear infinite; vertical-align:-1px; }
+@keyframes spin { to { transform:rotate(360deg); } }
+h3 { font-size:.82rem; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:1rem 0 .3rem; }
+details.disc { border-top:1px solid var(--line); }
+details.disc > summary { list-style:none; cursor:pointer; padding:.55rem 0; display:flex; justify-content:space-between; gap:.6rem; }
+details.disc > summary::-webkit-details-marker { display:none; }
+.subj { font-weight:600; overflow-wrap:anywhere; }
+.unread .subj::before { content:"● "; color:var(--accent); }
+.msg { border-left:3px solid var(--line); padding:.2rem 0 .2rem .7rem; margin:.5rem 0; }
+.msg.me { border-left-color:var(--accent); }
+.msg .body { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.93rem; }
+.one-summary { margin:.4rem 0 .8rem; }
+label { display:block; font-weight:600; margin:1rem 0 .3rem; }
+input, select { font:inherit; width:100%; padding:.5rem .6rem; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); }
+.help { color:var(--muted); font-size:.85rem; margin:.3rem 0; }
+.row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin-top:1rem; }
+code { background:var(--soft); padding:.05rem .3rem; border-radius:4px; }
+.badge { align-self:flex-start; line-height:1.4; }

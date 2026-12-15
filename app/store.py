@@ -16,12 +16,13 @@ class Store:
     def __init__(self, data_dir: Path):
         self.path = Path(data_dir) / "snapshot.json"
         self._lock = threading.Lock()
-        self._data: dict[str, Any] = {"children": {}, "errors": {}, "updated_at": None}
+        self._data: dict[str, Any] = {"children": {}, "errors": {}, "summaries": {}, "updated_at": None}
         if self.path.exists():
             try:
                 self._data = json.loads(self.path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
                 log.warning("Cache illisible, ignoré : %s", exc)
+        self._data.setdefault("summaries", {})
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -38,6 +39,16 @@ class Store:
     def set_error(self, child_id: str, message: str) -> None:
         with self._lock:
             self._data["errors"][child_id] = {"message": message, "at": _now()}
+            self._save()
+
+    def set_summary(self, child_id: str, summary: dict[str, Any]) -> None:
+        """Résumé des discussions d'un enfant ; garde le texte précédent si le nouveau manque."""
+        with self._lock:
+            previous = self._data["summaries"].get(child_id, {})
+            if "text" not in summary and previous.get("text"):
+                summary = {**summary, "text": previous["text"], "at": previous.get("at"),
+                           "via": previous.get("via"), "model": previous.get("model")}
+            self._data["summaries"][child_id] = summary
             self._save()
 
     def _save(self) -> None:

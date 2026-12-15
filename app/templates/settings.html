@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pronote — réglages</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div><h1>⚙ Réglages</h1><small>Résumés des discussions avec Claude</small></div>
+  <nav><a href="/discussions">Discussions</a><a href="/">Tableau de bord</a></nav>
+</header>
+<main style="grid-template-columns:minmax(0, 640px)">
+  <form class="card" id="form" autocomplete="off">
+    <label for="token">Jeton Claude (abonnement)</label>
+    <input id="token" name="claude_token" type="password" placeholder="{{ claude.claude_token and 'enregistré ' ~ claude.claude_token or 'sk-ant-oat01-…' }}">
+    <p class="help">Comme pour Rameur : sur ton PC, lance <code>claude setup-token</code>, connecte-toi et colle
+      le jeton ici. Il reste sur le serveur et n'est jamais renvoyé au téléphone. Les résumés sont
+      comptés dans ton abonnement Claude.</p>
+
+    <label for="model">Modèle</label>
+    <select id="model" name="model">
+      {% for m in claude.models %}<option value="{{ m }}" {{ "selected" if m == claude.model }}>{{ m }}</option>{% endfor %}
+    </select>
+
+    <label for="key">Clé API Anthropic (facultatif, payant à l'usage)</label>
+    <input id="key" name="api_key" type="password" placeholder="{{ claude.api_key and 'enregistrée ' ~ claude.api_key or 'vide : on utilise le jeton' }}">
+    <p class="help">Si une clé est enregistrée, elle est utilisée à la place du jeton.</p>
+
+    <div class="row">
+      <button class="primary" type="submit">Enregistrer</button>
+      <button type="button" id="test">Tester</button>
+      <button type="button" id="clear-token">Effacer le jeton</button>
+      <button type="button" id="clear-key">Effacer la clé</button>
+    </div>
+    <p id="status" class="help" role="status">Mode actuel : {{ claude.mode }}.</p>
+  </form>
+  <div class="card" id="native" hidden>
+    <strong>Appli Android</strong>
+    <p class="help">Serveur utilisé : <code id="server"></code></p>
+    <button type="button" id="change-server">Changer l'adresse du serveur</button>
+  </div>
+</main>
+<script>
+if (window.PronoteNative) {
+  document.getElementById("native").hidden = false;
+  document.getElementById("server").textContent = PronoteNative.serverUrl();
+  document.getElementById("change-server").onclick = () => PronoteNative.changeServer();
+}
+const form = document.getElementById("form"), statusEl = document.getElementById("status");
+const show = (text, bad) => { statusEl.textContent = text; statusEl.style.color = bad ? "var(--bad)" : ""; };
+async function save(body) {
+  const res = await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || res.statusText);
+  document.getElementById("token").value = ""; document.getElementById("key").value = "";
+  document.getElementById("token").placeholder = data.claude_token ? "enregistré " + data.claude_token : "sk-ant-oat01-…";
+  document.getElementById("key").placeholder = data.api_key ? "enregistrée " + data.api_key : "vide : on utilise le jeton";
+  return data;
+}
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = { model: form.model.value };
+  if (form.claude_token.value.trim()) body.claude_token = form.claude_token.value;
+  if (form.api_key.value.trim()) body.api_key = form.api_key.value;
+  try { const d = await save(body); show("Enregistré ✓ Mode : " + d.mode + "."); } catch (err) { show(err.message, true); }
+});
+document.getElementById("clear-token").onclick = async () => { try { await save({ claude_token: "" }); show("Jeton effacé."); } catch (err) { show(err.message, true); } };
+document.getElementById("clear-key").onclick = async () => { try { await save({ api_key: "" }); show("Clé effacée."); } catch (err) { show(err.message, true); } };
+document.getElementById("test").onclick = async (e) => {
+  e.target.disabled = true; show("Test en cours (jusqu'à une minute)…");
+  try {
+    const res = await fetch("/api/settings/test", { method: "POST" });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || res.statusText);
+    show("Claude répond ✓ (" + d.via + ")");
+  } catch (err) { show(err.message, true); }
+  e.target.disabled = false;
+};
+</script>
+</body>
+</html>

@@ -14,7 +14,14 @@ Le tableau de bord affiche pour chaque enfant :
   questions de révision préparées par Claude (voir plus bas).
 
 Le résumé du soir porte sur le prochain jour de classe : horaires, cours
-annulés, devoirs pas encore faits, nouvelles notes.
+annulés, devoirs pas encore faits, nouvelles notes, et ce qu'il faut retenir
+de la messagerie.
+
+La page **Discussions** (`/discussions`) reprend la messagerie Pronote des 30
+derniers jours de chaque enfant avec un résumé fait par Claude : en bref, ce
+qu'il y a à faire (signer, payer, répondre…), les dates à noter, puis une ligne
+par discussion. Chaque discussion peut aussi être résumée seule. Une petite
+appli Android (dossier `android/`) affiche cette page, comme pour Rameur.
 
 Les données viennent de [pronotepy](https://github.com/bain3/pronotepy), une
 bibliothèque non officielle : un changement de Pronote ou de l'ENT peut casser
@@ -68,7 +75,45 @@ L'heure se règle avec `summary_time` dans `config.yaml` (19:00 par défaut).
 `/summary` montre l'aperçu du résumé, `POST /summary/send` l'envoie tout de
 suite.
 
-## 4. Préparer les interros (Lucas, au collège)
+## 4. Résumé des discussions avec Claude (comme Rameur)
+
+Les résumés passent par **Claude Code** (`claude -p`, installé dans l'image
+Docker) avec ton abonnement Claude : rien n'est facturé à l'usage.
+
+1. Sur ton PC, dans un terminal où Claude Code est installé :
+   `claude setup-token` → connecte-toi → copie le jeton (`sk-ant-oat01-…`).
+2. Ouvre `http://<ip-du-casaos>:8085/settings` → colle le jeton → **Enregistrer**
+   → **Tester** : « Claude répond ✓ ». Le jeton est gardé sur le serveur
+   (`data/settings.json`) et n'est jamais renvoyé au téléphone.
+
+Après chaque mise à jour (toutes les 30 min), les discussions qui ont changé
+sont résumées à nouveau ; sinon le résumé précédent est réutilisé, Claude n'est
+pas rappelé. Le contenu des messages des 30 derniers jours est envoyé à Claude
+au moment du résumé. Une clé API Anthropic (payante à l'usage) peut remplacer
+le jeton dans les Réglages. `discussions_days` et `auto_summary` se règlent
+dans `config.yaml`.
+
+À vérifier au premier essai : l'appli lit les messages comme le fait
+pronotepy ; si Pronote les marquait comme lus, les non-lus disparaîtraient de
+ton espace Pronote.
+
+## 5. Appli Android
+
+Le dossier `android/` contient une appli « Pronote » qui affiche la page
+Discussions du CasaOS (même principe que Rameur). Rien n'est stocké sur le
+téléphone à part l'adresse du serveur.
+
+1. À chaque modification de `android/`, l'action GitHub **APK Android** fabrique
+   l'appli et la publie dans la release **apk** :
+   `https://github.com/matgiro/pronote-manager/releases/download/apk/Pronote.apk`
+   (dépôt privé : connecte-toi à GitHub dans le navigateur du téléphone).
+2. Sur le téléphone : télécharge et ouvre `Pronote.apk`, autorise l'installation.
+   Les mises à jour s'installent par-dessus (même signature, clé dans `android/keystore`).
+3. Au premier lancement, saisis l'adresse du CasaOS (pré-remplie
+   `http://192.168.1.27:8085`). Pour la changer : ⚙ Réglages → « Changer
+   l'adresse du serveur ».
+
+## 6. Préparer les interros (Lucas, au collège)
 
 Activé par `revision: true` sur l'enfant dans `config.yaml`. À chaque
 actualisation, l'application :
@@ -100,6 +145,8 @@ sont quand même récupérés, sans résumé ni questions.
 | Adresse | Rôle |
 | --- | --- |
 | `/` | tableau de bord |
+| `/discussions` | messagerie résumée par Claude |
+| `/settings` | jeton Claude, modèle, test |
 | `POST /refresh` | relancer la récupération |
 | `/summary` | aperçu du résumé texte |
 | `/api/data` | données brutes en JSON |

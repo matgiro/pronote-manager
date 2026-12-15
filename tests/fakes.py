@@ -59,4 +59,16 @@ class FakeClient:
         raise RuntimeError("pas de cahier de textes dans le faux client")
 
     def discussions(self, only_unread=False):
-        return [NS(unread=2)]
+        t = dt.datetime.combine(self.today, dt.time(9, 30))
+        msg = lambda author, days, text: NS(author=author, created=t - dt.timedelta(days=days), content=text)
+        return [
+            NS(id="d1", subject="Sortie au musée", creator="Mme Martin", unread=2, closed=False, labels=[],
+               messages=[msg("Mme Martin", 2, "Bonjour,\n\nSortie le 18/12, autorisation à signer avant vendredi."),
+                         msg(None, 1, "Merci, c'est noté."), msg("Mme Martin", 0, "Prévoir 5 € et un pique-nique.")]),
+            NS(id="d2", subject="", creator=None, unread=0, closed=False, labels=[],
+               messages=[msg(None, 3, "Question sur les devoirs")]),
+            NS(id="d3", subject="Vieux message", creator="M. X", unread=0, closed=True, labels=[],
+               messages=[msg("M. X", 90, "Rentrée")]),
+            NS(id="d4", subject="Brouillon", creator=None, unread=0, closed=False, labels=["Drafts"],
+               messages=[msg(None, 0, "brouillon")]),
+        ]

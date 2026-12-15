@@ -31,6 +31,11 @@ def test_fetch_child(settings):
     assert len(data["homework"]) == 3
     assert [l["subject"] for l in data["lessons"]] == ["Maths", "Physique", "EPS"]
     assert data["unread_messages"] == 2
+    discs = data["discussions"]
+    assert [d["id"] for d in discs] == ["d1", "d2"]  # ni vieux message, ni brouillon
+    assert discs[0]["messages"][1]["author"] == "Moi"
+    assert discs[0]["messages"][0]["content"].startswith("Bonjour,\n\nSortie")
+    assert discs[1]["subject"] == "(sans objet)"
 
 
 def test_summary(settings):
@@ -64,3 +69,85 @@ def test_dashboard_and_errors(settings):
         snap = client.get("/api/data").json()
         assert "lycee" in snap["children"] and "college" in snap["errors"]
         assert "Fils" in client.get("/summary").text
+
+
+SUMMARY = """## En bref
+Sortie au musée le 18/12 pour Fils.
+## À faire
+- Signer l'autorisation avant vendredi
+- Prévoir 5 € et un pique-nique
+## Discussion par discussion
+- « Sortie au musée » (Mme Martin) : sortie le 18/12. [non lu]"""
+
+
+def test_discussions_summary(settings):
+    calls = []
+
+    def fake_ask(prompt, cfg, system=""):
+        calls.append(prompt)
+        return SUMMARY
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    service = app.state.service
+    service.ask = fake_ask
+    with TestClient(app) as client:
+        service.refresh(background=False)  # récupère puis résume
+        assert len(calls) == 2  # un résumé par enfant
+        assert "Prévoir 5 € et un pique-nique" in calls[0] and "Moi :" in calls[0]
+        service.summarize_discussions()
+        assert len(calls) == 2  # rien de nouveau : cache
+
+        page = client.get("/discussions").text
+        assert "<h4>À faire</h4>" in page and "<li>Signer l&#39;autorisation avant vendredi</li>" in page
+        assert "Sortie au musée" in page and "Question sur les devoirs" in page
+
+        one = client.post("/api/discussions/lycee/d1/summary")
+        assert one.status_code == 200 and one.json()["text"] == SUMMARY
+        assert client.post("/api/discussions/lycee/nope/summary").status_code == 404
+
+        text = client.get("/summary").text
+        assert "Discussions : Sortie au musée le 18/12" in text
+        assert "- Signer l'autorisation avant vendredi" in text
+
+
+def test_summary_error_keeps_page(settings):
+    from app.claude import ClaudeError
+
+    def failing(prompt, cfg, system=""):
+        raise ClaudeError("Claude n'est pas connecté à ton abonnement")
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    app.state.service.ask = failing
+    with TestClient(app) as client:
+        app.state.service.refresh(background=False)
+        page = client.get("/discussions").text
+        assert "Résumé impossible : Claude n&#39;est pas connecté" in page
+
+
+def test_settings(settings):
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    with TestClient(app) as client:
+        assert client.get("/api/settings").json()["claude_token"] is None
+        bad = client.post("/api/settings", json={"claude_token": "pas-un-jeton"})
+        assert bad.status_code == 400
+        ok = client.post("/api/settings", json={"claude_token": "sk-ant-oat01-secret-abcd", "model": "opus"}).json()
+        assert ok["claude_token"] == "…abcd" and ok["model"] == "opus" and ok["mode"] == "abonnement"
+        assert "secret" not in client.get("/settings").text
+        cfg = app.state.service.claude.config()
+        assert cfg["token"] == "sk-ant-oat01-secret-abcd"
+        assert client.post("/api/settings", json={"claude_token": ""}).json()["claude_token"] is None
+
+
+def test_cli_call(tmp_path, monkeypatch):
+    """Appel de Claude Code avec un faux binaire qui renvoie la sortie JSON de claude -p."""
+    from app import claude
+
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\ncat > /dev/null\necho \"{\\\"result\\\": \\\"OK $CLAUDE_CODE_OAUTH_TOKEN\\\", \\\"is_error\\\": false}\"\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(claude, "CLAUDE_BIN", str(fake))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    assert claude.ask("Réponds juste OK", {"token": "sk-ant-oat01-x", "api_key": "", "model": "sonnet"}) == "OK sk-ant-oat01-x"
+    monkeypatch.setattr(claude, "CLAUDE_BIN", str(tmp_path / "absent"))
+    with pytest.raises(claude.ClaudeError, match="introuvable"):
+        claude.ask("x", {"token": "", "api_key": "", "model": "sonnet"})
