@@ -17,8 +17,8 @@ TODAY = dt.date(2026, 12, 15)  # un mardi
 def settings(tmp_path):
     return Settings(
         children=[
-            Child(id="lycee", display_name="Lucas", pronote_url="https://x/pronote/parent.html", revision=True),
-            Child(id="college", display_name="Fille", pronote_url="https://y/pronote/parent.html"),
+            Child(id="lycee", display_name="Fille", pronote_url="https://x/pronote/parent.html"),
+            Child(id="college", display_name="Lucas", pronote_url="https://y/pronote/parent.html", revision=True),
         ],
         data_dir=tmp_path,
         public_url="http://casa:8085",
@@ -54,13 +54,13 @@ def test_harvest_courses(tmp_path):
     files = [NS(type=1, name="cours suites.pdf", data=PDF + b"1"),
              NS(type=0, name="https://exemple.fr", data=b""),            # lien : ignoré
              NS(type=1, name="photo.jpg", data=b"jpeg")]                  # pas un PDF
-    lib = CourseLibrary(tmp_path, "lycee")
+    lib = CourseLibrary(tmp_path, "college")
     added = harvest_courses(client, lib, TODAY, 7, week_contents=lambda c, w: {"C1": lesson_content(files)})
     assert added == 2  # le PDF du cours + la fiche jointe au devoir
     assert harvest_courses(client, lib, TODAY, 7, week_contents=lambda c, w: {"C1": lesson_content(files)}) == 0
     maths = lib.for_subject("MATHEMATIQUES")
     assert {f["name"] for f in maths} == {"cours suites.pdf", "fiche-suites.pdf"}
-    assert (tmp_path / "courses/lycee/mathematiques/2026-12-14_cours_suites.pdf").exists()
+    assert (tmp_path / "courses/college/mathematiques/2026-12-14_cours_suites.pdf").exists()
 
 
 def test_process_summaries_questions_and_notifications(settings, monkeypatch):
@@ -71,13 +71,13 @@ def test_process_summaries_questions_and_notifications(settings, monkeypatch):
         calls.append(prompt)
         return "## Fiche\n- point clé" if "fiche de révision" in prompt else "## Interro blanche\n1. Question ?"
 
-    rev = RevisionService(settings, settings.children[0], lambda t, x: sent.append((t, x)), ask=ask)
+    rev = RevisionService(settings, settings.children[1], lambda t, x: sent.append((t, x)), ask=ask)
     rev.library.add(subject="Mathématiques", date=dt.date(2026, 12, 10), name="suites.pdf", content=PDF)
     tests = find_tests(FakeClient(TODAY), TODAY, 21)
 
     rev.process(tests, TODAY)
     assert sent[0][0] == "Lucas : 2 nouvelles interros"
-    assert "http://casa:8085/revision/lycee" in sent[0][1]
+    assert "http://casa:8085/revision/college" in sent[0][1]
     assert rev.library.files()[0]["summary"].startswith("## Fiche")
     # les deux interros sont à moins de 4 jours ? Physique (demain) oui, Maths (6 jours) non
     assert [t for t, _ in sent[1:]] == ["Lucas : interro blanche de Physique prête"]
@@ -103,14 +103,14 @@ def test_revision_page(settings, monkeypatch):
     with TestClient(app) as client:
         client.post("/refresh")
         home = client.get("/").text
-        assert "Interros à venir" in home and "/revision/lycee" in home
-        assert "/revision/college" not in home
-        page = client.get("/revision/lycee").text
+        assert "Interros à venir" in home and "/revision/college" in home
+        assert "/revision/lycee" not in home
+        page = client.get("/revision/college").text
         assert "Physique" in page and "fiche-suites.pdf" in page
         assert "<strong>Fiche</strong>" in page
         assert "<script>" not in page  # HTML de la réponse neutralisé
-        key = app.state.service.revision["lycee"].library.files()[0]["key"]
-        pdf = client.get(f"/revision/lycee/pdf/{key}")
+        key = app.state.service.revision["college"].library.files()[0]["key"]
+        pdf = client.get(f"/revision/college/pdf/{key}")
         assert pdf.status_code == 200 and pdf.content == PDF
-        assert client.get("/revision/college").status_code == 404
+        assert client.get("/revision/lycee").status_code == 404
         assert "Interros à venir" in client.get("/summary").text

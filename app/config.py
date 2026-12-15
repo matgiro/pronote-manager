@@ -67,7 +67,7 @@ class Settings:
     courses_days: int = 60           # cours PDF récupérés sur les N derniers jours
     questions_days_before: int = 4   # questions préparées N jours avant l'interro
     ai_max_per_run: int = 5          # résumés de PDF au plus par passage
-    revision_level: str = "lycée"
+    revision_level: str = "collège"
     public_url: str | None = None    # adresse du tableau de bord, pour les liens des notifications
 
 
@@ -126,6 +126,6 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         courses_days=int(rev.get("courses_days", 60)),
         questions_days_before=int(rev.get("questions_days_before", 4)),
         ai_max_per_run=int(rev.get("ai_max_per_run", 5)),
-        revision_level=str(rev.get("level", "lycée")),
+        revision_level=str(rev.get("level", "collège")),
         public_url=os.environ.get("PUBLIC_URL") or raw.get("public_url"),
     )

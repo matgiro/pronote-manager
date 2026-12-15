@@ -7,21 +7,21 @@ grades_days: 14          # notes des N derniers jours
 
 children:
   - id: lycee
-    display_name: "Prénom du fils"
+    display_name: "Prénom de la fille"
     # Adresse de l'espace parents Pronote du lycée Ferdinand Buisson :
     # dans l'ENT, ouvrir Pronote, puis copier l'adresse jusqu'à parent.html
     pronote_url: "https://XXXXXXXX.index-education.net/pronote/parent.html"
     ent: ent_auvergnerhonealpe
     child_name: ""         # à remplir seulement si plusieurs enfants dans cet établissement
     credentials: PRONOTE   # lit PRONOTE_USERNAME / PRONOTE_PASSWORD dans .env
-    revision: true         # Lucas : interros, cours PDF résumés par Claude, questions de révision
 
   - id: college
-    display_name: "Prénom de la fille"
+    display_name: "Lucas"
     # Espace parents Pronote du collège Le Plan Menu
     pronote_url: "https://YYYYYYYY.index-education.net/pronote/parent.html"
     ent: ent_auvergnerhonealpe
     credentials: PRONOTE   # même compte ENT parent pour les deux établissements
+    revision: true         # Lucas : interros, cours PDF résumés par Claude, questions de révision
 
 # Préparation des interros (pour les enfants avec revision: true)
 revision:
@@ -29,7 +29,7 @@ revision:
   courses_days: 60           # cours PDF récupérés sur les 60 derniers jours
   questions_days_before: 4   # interro blanche préparée 4 jours avant
   ai_max_per_run: 5          # au plus 5 PDF résumés par passage (ménage le quota Claude)
-  level: "lycée"
+  level: "collège"
 
 # Adresse du tableau de bord vue depuis le téléphone, pour les liens des notifications
 public_url: "http://192.168.1.10:8085"

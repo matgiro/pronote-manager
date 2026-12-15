@@ -68,7 +68,7 @@ L'heure se règle avec `summary_time` dans `config.yaml` (19:00 par défaut).
 `/summary` montre l'aperçu du résumé, `POST /summary/send` l'envoie tout de
 suite.
 
-## 4. Préparer les interros (Lucas)
+## 4. Préparer les interros (Lucas, au collège)
 
 Activé par `revision: true` sur l'enfant dans `config.yaml`. À chaque
 actualisation, l'application :
