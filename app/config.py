@@ -59,6 +59,9 @@ class Settings:
     summary_time: str = "19:00"  # HH:MM, heure locale
     homework_days: int = 7
     grades_days: int = 14
+    discussions_days: int = 30   # discussions dont le dernier message a moins de N jours
+    discussions_max: int = 40    # nombre maximal de discussions examinées à chaque mise à jour
+    auto_summary: bool = True     # résumer les discussions avec Claude après chaque mise à jour
     data_dir: Path = Path("data")
     notifications: Notifications = field(default_factory=Notifications)
 
@@ -110,6 +113,9 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         summary_time=str(raw.get("summary_time", "19:00")),
         homework_days=int(raw.get("homework_days", 7)),
         grades_days=int(raw.get("grades_days", 14)),
+        discussions_days=int(raw.get("discussions_days", 30)),
+        discussions_max=int(raw.get("discussions_max", 40)),
+        auto_summary=bool(raw.get("auto_summary", True)),
         data_dir=Path(os.environ.get("PRONOTE_DATA_DIR") or raw.get("data_dir", "data")),
         notifications=notifications,
     )

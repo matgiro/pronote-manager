@@ -40,7 +40,10 @@
     <h1>Pronote</h1>
     <small>{% if updated_at %}Mis à jour le {{ updated_at[:16].replace("T", " à ") }}{% else %}Pas encore de données{% endif %}</small>
   </div>
-  <form method="post" action="/refresh"><button type="submit">Actualiser</button></form>
+  <div style="display:flex;gap:.75rem;align-items:center">
+    <a href="/discussions" style="color:var(--accent)">✉ Discussions</a>
+    <form method="post" action="/refresh"><button type="submit">Actualiser</button></form>
+  </div>
 </header>
 <main>
 {% for child in children %}

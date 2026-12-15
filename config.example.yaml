@@ -4,6 +4,7 @@ refresh_minutes: 30      # fréquence de mise à jour
 summary_time: "19:00"    # heure du résumé quotidien
 homework_days: 7         # devoirs affichés sur N jours
 grades_days: 14          # notes des N derniers jours
+discussions_days: 30     # discussions (messagerie) des N derniers jours, résumées par Claude
 
 children:
   - id: lycee

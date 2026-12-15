@@ -117,10 +117,11 @@ def fetch_child(
     lessons = _dedupe_lessons(lessons)
 
     try:
-        unread = sum(d.unread for d in client.discussions(only_unread=True))
+        discussions = fetch_discussions(client, today, settings.discussions_days, settings.discussions_max)
+        unread = sum(d["unread"] for d in discussions)
     except Exception as exc:
-        log.debug("Messagerie indisponible : %s", exc)
-        unread = None
+        log.warning("Messagerie indisponible pour %s : %s", child.id, exc)
+        discussions, unread = None, None
 
     return {
         "id": child.id,
@@ -129,7 +130,58 @@ def fetch_child(
         "grades": grades,
         "lessons": lessons,
         "unread_messages": unread,
+        "discussions": discussions,
     }
+
+
+def fetch_discussions(client: Any, today: dt.date, days: int, max_checked: int) -> list[dict]:
+    """Discussions de la messagerie Pronote dont le dernier message date de moins de
+    `days` jours. Chaque discussion demande une requête pour lire ses messages : on en
+    examine au plus `max_checked`, dans l'ordre où Pronote les liste."""
+    since = dt.datetime.combine(today - dt.timedelta(days=days), dt.time())
+    result = []
+    for discussion in list(client.discussions())[:max_checked]:
+        if {"Trash", "Drafts"} & set(getattr(discussion, "labels", []) or []):
+            continue
+        messages = discussion.messages
+        if not messages or _naive(messages[-1].created) < since:
+            continue
+        result.append(
+            {
+                "id": str(discussion.id),
+                "subject": (discussion.subject or "").strip() or "(sans objet)",
+                "creator": discussion.creator,
+                "unread": int(discussion.unread or 0),
+                "closed": bool(getattr(discussion, "closed", False)),
+                "last_date": _naive(messages[-1].created).isoformat(timespec="minutes"),
+                "messages": [
+                    {
+                        "author": m.author or "Moi",
+                        "date": _naive(m.created).isoformat(timespec="minutes"),
+                        "content": _clean_text(m.content)[:MAX_MESSAGE_CHARS],
+                    }
+                    for m in messages[-MAX_MESSAGES:]
+                ],
+            }
+        )
+    result.sort(key=lambda d: d["last_date"], reverse=True)
+    return result
+
+
+MAX_MESSAGES = 20          # derniers messages gardés par discussion
+MAX_MESSAGE_CHARS = 6000   # au-delà, le message est coupé
+
+
+def _naive(value: dt.datetime) -> dt.datetime:
+    return value.replace(tzinfo=None) if value.tzinfo else value
+
+
+def _clean_text(text: str | None) -> str:
+    lines = [" ".join(line.split()) for line in (text or "").replace("\r", "").split("\n")]
+    cleaned = "\n".join(lines)
+    while "\n\n\n" in cleaned:
+        cleaned = cleaned.replace("\n\n\n", "\n\n")
+    return cleaned.strip()
 
 
 def _normalise(grade: Any, out_of: Any) -> float | None:

@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pronote — discussions</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Discussions</h1>
+    <small>Messagerie Pronote des {{ days }} derniers jours</small>
+  </div>
+  <nav>
+    <a href="/">Tableau de bord</a>
+    <a href="/settings">⚙ Réglages</a>
+    <form method="post" action="/refresh?back=/discussions"><button type="submit">Actualiser</button></form>
+  </nav>
+</header>
+
+{% if not claude.claude_token and not claude.api_key %}
+<p class="hint">Pour les résumés, colle ton jeton Claude dans <a href="/settings">⚙ Réglages</a>
+  (comme pour Rameur : <code>claude setup-token</code> sur ton PC).</p>
+{% endif %}
+
+<main>
+{% for child in children %}
+  {% set discs = child.discussions %}
+  {% set unread = (discs or []) | sum(attribute="unread") %}
+  <section class="card" data-child="{{ child.id }}">
+    <h2>{{ child.display_name }}
+      {% if unread %}<span class="badge">{{ unread }} non lu{{ "s" if unread > 1 }}</span>{% endif %}
+    </h2>
+    {% if child.fetched_at %}<div class="meta">Récupéré le {{ child.fetched_at | frdt }}</div>{% endif %}
+    {% if child.error %}<div class="error">Dernière récupération en erreur : {{ child.error.message }}</div>{% endif %}
+
+    {% set s = child.summary %}
+    {% if discs is none %}
+      <p class="empty">{% if child.error %}Pas encore de discussions récupérées.{% else %}Récupération en cours…{% endif %}</p>
+    {% elif not discs %}
+      <p class="empty">Aucune discussion ces {{ days }} derniers jours.</p>
+    {% else %}
+      <div class="summary">
+        {% if s and s.status == "pending" %}<p class="pending" data-pending>Claude résume les discussions…</p>{% endif %}
+        {% if s and s.status == "error" %}<div class="error">Résumé impossible : {{ s.error }}</div>{% endif %}
+        {% if s and s.text %}
+          {{ s.text | md }}
+          <div class="foot">
+            <span class="date">Résumé du {{ s.at | frdt }}{% if s.via %} · {{ s.via }}{% endif %}</span>
+            <form method="post" action="/discussions/summarize"><button type="submit">Refaire</button></form>
+          </div>
+        {% elif not s or s.status not in ("pending",) %}
+          <div class="foot"><span class="date">Pas encore de résumé.</span>
+            <form method="post" action="/discussions/summarize"><button class="primary" type="submit">Résumer</button></form></div>
+        {% endif %}
+      </div>
+
+      <h3>{{ discs | length }} discussion{{ "s" if discs | length > 1 }}</h3>
+      {% for d in discs %}
+      <details class="disc {{ 'unread' if d.unread }}">
+        <summary>
+          <span><span class="subj">{{ d.subject }}</span><br>
+            <span class="date">{{ d.messages[-1].author }} · {{ d.last_date | frdt }}</span></span>
+          {% if d.unread %}<span class="badge">{{ d.unread }}</span>{% endif %}
+        </summary>
+        <div class="one-summary"><button type="button" data-summarize="/api/discussions/{{ child.id }}/{{ d.id }}/summary">Résumer cette discussion</button></div>
+        {% for m in d.messages %}
+        <div class="msg {{ 'me' if m.author == 'Moi' }}">
+          <div class="date"><strong>{{ m.author }}</strong> · {{ m.date | frdt }}</div>
+          <div class="body">{{ m.content }}</div>
+        </div>
+        {% endfor %}
+      </details>
+      {% endfor %}
+    {% endif %}
+  </section>
+{% endfor %}
+</main>
+
+<script>
+// Résumé d'une seule discussion, à la demande
+document.querySelectorAll("[data-summarize]").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const box = btn.parentElement;
+    btn.disabled = true;
+    btn.textContent = "Claude lit la discussion…";
+    try {
+      const res = await fetch(btn.dataset.summarize, { method: "POST" });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.detail || res.statusText);
+      const div = document.createElement("div");
+      div.className = "summary";
+      div.textContent = body.text;
+      div.style.whiteSpace = "pre-wrap";
+      box.replaceChildren(div);
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = "Réessayer le résumé";
+      const err = document.createElement("div");
+      err.className = "error";
+      err.textContent = e.message;
+      box.append(err);
+    }
+  });
+});
+
+// Recharge la page quand un résumé en cours est terminé
+if (document.querySelector("[data-pending]")) {
+  const timer = setInterval(async () => {
+    try {
+      const st = await (await fetch("/api/discussions/status")).json();
+      if (!Object.values(st.summaries).includes("pending")) { clearInterval(timer); location.reload(); }
+    } catch (e) { /* serveur momentanément injoignable */ }
+  }, 4000);
+}
+</script>
+</body>
+</html>

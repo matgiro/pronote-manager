@@ -11,6 +11,7 @@ from typing import Any
 import requests
 
 from .config import Notifications
+from .render import section
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,15 @@ def build_summary(snapshot: dict[str, Any], today: dt.date) -> str:
 
         if child.get("unread_messages"):
             lines.append(f"  ✉ {child['unread_messages']} message(s) non lu(s)")
+        resume = (snapshot.get("summaries", {}).get(child_id) or {}).get("text")
+        if resume:
+            en_bref = section(resume, "En bref")
+            a_faire = section(resume, "À faire")
+            if en_bref:
+                lines.append(f"  Discussions : {_short(en_bref, 400)}")
+            if a_faire and "rien à faire" not in a_faire.lower():
+                lines.append("  À faire (messagerie) :")
+                lines.extend(f"   {l.strip()}" for l in a_faire.splitlines() if l.strip())
 
     for child_id, err in snapshot.get("errors", {}).items():
         lines.append("")

@@ -1,7 +1,15 @@
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    PRONOTE_CONFIG=/config/config.yaml PRONOTE_DATA_DIR=/data TZ=Europe/Paris
+    PRONOTE_CONFIG=/config/config.yaml PRONOTE_DATA_DIR=/data TZ=Europe/Paris \
+    HOME=/data/claude-home CLAUDE_BIN=/usr/local/bin/claude
+
+# Claude Code (claude -p) pour résumer les discussions avec l'abonnement Claude, comme Rameur
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends nodejs npm ca-certificates \
+ && npm install -g --silent @anthropic-ai/claude-code \
+ && npm cache clean --force \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv
 COPY requirements.txt .

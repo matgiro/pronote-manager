@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bulle de discussion avec trois lignes de texte, dans la zone sûre des icônes adaptatives -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M34,32 h40 a8,8 0 0 1 8,8 v22 a8,8 0 0 1 -8,8 h-22 l-12,10 v-10 h-6 a8,8 0 0 1 -8,-8 v-22 a8,8 0 0 1 8,-8 z" />
+    <path android:strokeColor="#0B4FD1" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M38,44 h32 M38,52 h32 M38,60 h20" />
+</vector>
