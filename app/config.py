@@ -1,0 +1,115 @@
+"""Chargement de la configuration (config.yaml + variables d'environnement).
+
+Les identifiants ne sont jamais écrits dans config.yaml : ils sont lus dans
+l'environnement (fichier .env passé à Docker).
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+
+@dataclass
+class Child:
+    id: str
+    display_name: str
+    pronote_url: str
+    ent: str | None = "ent_auvergnerhonealpe"
+    child_name: str | None = None  # nom de l'enfant tel qu'affiché dans Pronote
+    credentials_prefix: str = "PRONOTE"
+
+    @property
+    def username(self) -> str:
+        return _env(f"{self.credentials_prefix}_USERNAME")
+
+    @property
+    def password(self) -> str:
+        return _env(f"{self.credentials_prefix}_PASSWORD")
+
+
+@dataclass
+class Notifications:
+    ntfy_url: str | None = None  # ex. http://192.168.1.10:8090/pronote
+    ntfy_token: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    mail_from: str | None = None
+    mail_to: list[str] = field(default_factory=list)
+
+    @property
+    def ntfy_enabled(self) -> bool:
+        return bool(self.ntfy_url)
+
+    @property
+    def mail_enabled(self) -> bool:
+        return bool(self.smtp_host and self.mail_to)
+
+
+@dataclass
+class Settings:
+    children: list[Child]
+    timezone: str = "Europe/Paris"
+    refresh_minutes: int = 30
+    summary_time: str = "19:00"  # HH:MM, heure locale
+    homework_days: int = 7
+    grades_days: int = 14
+    data_dir: Path = Path("data")
+    notifications: Notifications = field(default_factory=Notifications)
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"Variable d'environnement manquante : {name}")
+    return value
+
+
+def load_settings(path: str | os.PathLike | None = None) -> Settings:
+    path = Path(path or os.environ.get("PRONOTE_CONFIG", "config.yaml"))
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+    children = [
+        Child(
+            id=str(c["id"]),
+            display_name=c.get("display_name") or str(c["id"]),
+            pronote_url=c["pronote_url"],
+            ent=c.get("ent", "ent_auvergnerhonealpe") or None,
+            child_name=c.get("child_name") or None,
+            credentials_prefix=c.get("credentials", "PRONOTE"),
+        )
+        for c in raw.get("children", [])
+    ]
+    if not children:
+        raise RuntimeError("config.yaml doit déclarer au moins un enfant")
+
+    n = raw.get("notifications", {}) or {}
+    mail_to = os.environ.get("MAIL_TO") or n.get("mail_to") or []
+    if isinstance(mail_to, str):
+        mail_to = [m.strip() for m in mail_to.split(",") if m.strip()]
+    notifications = Notifications(
+        ntfy_url=os.environ.get("NTFY_URL") or n.get("ntfy_url"),
+        ntfy_token=os.environ.get("NTFY_TOKEN"),
+        smtp_host=os.environ.get("SMTP_HOST") or n.get("smtp_host"),
+        smtp_port=int(os.environ.get("SMTP_PORT") or n.get("smtp_port") or 587),
+        smtp_user=os.environ.get("SMTP_USER"),
+        smtp_password=os.environ.get("SMTP_PASSWORD"),
+        mail_from=os.environ.get("MAIL_FROM") or n.get("mail_from"),
+        mail_to=mail_to,
+    )
+
+    return Settings(
+        children=children,
+        timezone=raw.get("timezone", "Europe/Paris"),
+        refresh_minutes=int(raw.get("refresh_minutes", 30)),
+        summary_time=str(raw.get("summary_time", "19:00")),
+        homework_days=int(raw.get("homework_days", 7)),
+        grades_days=int(raw.get("grades_days", 14)),
+        data_dir=Path(os.environ.get("PRONOTE_DATA_DIR") or raw.get("data_dir", "data")),
+        notifications=notifications,
+    )

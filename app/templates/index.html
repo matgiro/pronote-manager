@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pronote — tableau de bord</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#2f6fde; --ok:#1a7f4b; --warn:#b45309; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171c; --card:#1d2129; --text:#e7e9ee; --muted:#9aa1ad; --line:#2c313b; --accent:#7aa7ff; --ok:#4cc38a; --warn:#f0a44b; --bad:#ff7b72; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1rem 1.25rem; }
+  header h1 { font-size:1.2rem; margin:0; }
+  header small { color:var(--muted); }
+  button { font:inherit; padding:.45rem .9rem; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; }
+  main { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:1.25rem; padding:0 1.25rem 2rem; }
+  .child { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:1rem 1.1rem; }
+  .child h2 { margin:0 0 .25rem; font-size:1.15rem; display:flex; justify-content:space-between; align-items:baseline; }
+  .meta { color:var(--muted); font-size:.82rem; }
+  h3 { font-size:.85rem; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:1.1rem 0 .4rem; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { padding:.4rem 0; border-top:1px solid var(--line); }
+  li:first-child { border-top:0; }
+  .subj { font-weight:600; }
+  .done { opacity:.5; text-decoration:line-through; }
+  .date { color:var(--muted); font-size:.82rem; }
+  .grade { font-variant-numeric:tabular-nums; font-weight:700; }
+  .g-good { color:var(--ok); } .g-mid { color:var(--warn); } .g-low { color:var(--bad); }
+  .row { display:flex; justify-content:space-between; gap:.75rem; }
+  .canceled { color:var(--bad); }
+  .error { background:color-mix(in srgb, var(--bad) 12%, transparent); color:var(--bad); padding:.5rem .7rem; border-radius:8px; font-size:.85rem; margin-top:.5rem; }
+  details summary { cursor:pointer; padding:.25rem 0; }
+  .badge { background:var(--accent); color:#fff; border-radius:999px; padding:.05rem .5rem; font-size:.75rem; }
+  .empty { color:var(--muted); font-style:italic; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Pronote</h1>
+    <small>{% if updated_at %}Mis à jour le {{ updated_at[:16].replace("T", " à ") }}{% else %}Pas encore de données{% endif %}</small>
+  </div>
+  <form method="post" action="/refresh"><button type="submit">Actualiser</button></form>
+</header>
+<main>
+{% for child in children %}
+  <section class="child">
+    <h2>{{ child.display_name }}
+      {% if child.unread_messages %}<span class="badge">{{ child.unread_messages }} message{{ "s" if child.unread_messages > 1 }}</span>{% endif %}
+    </h2>
+    {% if child.fetched_at %}<div class="meta">Récupéré le {{ child.fetched_at[:16].replace("T", " à ") }}</div>{% endif %}
+    {% if errors.get(child.id) %}<div class="error">Dernière récupération en erreur : {{ errors[child.id].message }}</div>{% endif %}
+
+    {% if not child.missing %}
+    <h3>Devoirs</h3>
+    {% set hw = child.homework %}
+    {% if hw %}
+    <ul>
+      {% for h in hw %}
+      <li class="{{ 'done' if h.done }}">
+        <div class="row"><span class="subj">{{ h.subject }}</span><span class="date">pour le {{ h.date[8:10] }}/{{ h.date[5:7] }}</span></div>
+        <div>{{ h.description }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">Aucun devoir dans les prochains jours.</p>{% endif %}
+
+    <h3>Notes récentes</h3>
+    {% if child.grades %}
+    <ul>
+      {% for g in child.grades %}
+      {% set v = g.value_20 %}
+      <li class="row">
+        <span><span class="subj">{{ g.subject }}</span> <span class="date">{{ g.date[8:10] }}/{{ g.date[5:7] }}</span>
+          {% if g.comment %}<br><span class="date">{{ g.comment }}</span>{% endif %}</span>
+        <span>
+          <span class="grade {{ 'g-good' if v is not none and v >= 14 else 'g-mid' if v is not none and v >= 10 else 'g-low' if v is not none else '' }}">{{ g.grade }}/{{ g.out_of }}</span>
+          {% if g.class_average %}<br><span class="date">classe {{ g.class_average }}</span>{% endif %}
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">Pas de nouvelle note.</p>{% endif %}
+
+    <h3>Emploi du temps</h3>
+    {% set ns = namespace(opened=false) %}
+    {% for d in days %}
+      {% set lessons = child.lessons | selectattr("day", "equalto", d.iso) | list %}
+      {% set open_it = (lessons | length > 0) and not ns.opened %}
+      {% if open_it %}{% set ns.opened = true %}{% endif %}
+      <details {{ "open" if open_it }}>
+        <summary>{{ d.label }} <span class="date">— {{ lessons | rejectattr("canceled") | list | length }} cours</span></summary>
+        {% if lessons %}
+        <ul>
+          {% for l in lessons %}
+          <li class="row {{ 'canceled' if l.canceled }}">
+            <span>{{ l.start[11:16] }}–{{ l.end[11:16] }} <span class="subj">{{ l.subject }}</span>{% if l.status %} · {{ l.status }}{% endif %}</span>
+            <span class="date">{{ l.room or "" }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="empty">Pas de cours.</p>{% endif %}
+      </details>
+    {% endfor %}
+    {% else %}
+      {% if not errors.get(child.id) %}<p class="empty">Récupération en cours…</p>{% endif %}
+    {% endif %}
+  </section>
+{% endfor %}
+</main>
+</body>
+</html>

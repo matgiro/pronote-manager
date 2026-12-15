@@ -1,0 +1,27 @@
+# Compatible CasaOS : App Store > Custom Install > Import (docker compose).
+name: pronote-manager
+services:
+  pronote:
+    build: .
+    image: ghcr.io/matgiro/pronote-manager:latest
+    container_name: pronote-manager
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Europe/Paris
+    ports:
+      - "8085:8000"
+    volumes:
+      - /DATA/AppData/pronote-manager/config.yaml:/config/config.yaml:ro
+      - /DATA/AppData/pronote-manager/data:/data
+
+x-casaos:
+  main: pronote
+  port_map: "8085"
+  title:
+    fr_FR: Pronote
+    en_US: Pronote
+  category: Utilities
+  description:
+    fr_FR: Tableau de bord Pronote (devoirs, notes, emploi du temps) et résumé quotidien.
+    en_US: Pronote dashboard and daily summary.

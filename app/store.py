@@ -1,0 +1,51 @@
+"""Cache des dernières données récupérées, gardé en mémoire et sur disque."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import threading
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+
+class Store:
+    def __init__(self, data_dir: Path):
+        self.path = Path(data_dir) / "snapshot.json"
+        self._lock = threading.Lock()
+        self._data: dict[str, Any] = {"children": {}, "errors": {}, "updated_at": None}
+        if self.path.exists():
+            try:
+                self._data = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                log.warning("Cache illisible, ignoré : %s", exc)
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return json.loads(json.dumps(self._data))
+
+    def update_child(self, child_id: str, data: dict[str, Any]) -> None:
+        with self._lock:
+            data = {**data, "fetched_at": _now()}
+            self._data["children"][child_id] = data
+            self._data["errors"].pop(child_id, None)
+            self._data["updated_at"] = _now()
+            self._save()
+
+    def set_error(self, child_id: str, message: str) -> None:
+        with self._lock:
+            self._data["errors"][child_id] = {"message": message, "at": _now()}
+            self._save()
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+
+def _now() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")

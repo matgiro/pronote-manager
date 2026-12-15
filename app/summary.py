@@ -1,0 +1,111 @@
+"""Résumé quotidien (texte) et envoi par ntfy et/ou e-mail."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import smtplib
+from email.message import EmailMessage
+from typing import Any
+
+import requests
+
+from .config import Notifications
+
+log = logging.getLogger(__name__)
+
+JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+
+
+def next_school_day(today: dt.date) -> dt.date:
+    day = today + dt.timedelta(days=1)
+    while day.weekday() >= 5:  # samedi, dimanche
+        day += dt.timedelta(days=1)
+    return day
+
+
+def format_day(day: dt.date) -> str:
+    return f"{JOURS[day.weekday()]} {day.day:02d}/{day.month:02d}"
+
+
+def build_summary(snapshot: dict[str, Any], today: dt.date) -> str:
+    target = next_school_day(today)
+    target_iso = target.isoformat()
+    since = (today - dt.timedelta(days=1)).isoformat()
+    lines = [f"Pronote — pour {format_day(target)}"]
+
+    for child_id, child in snapshot.get("children", {}).items():
+        lines.append("")
+        lines.append(f"■ {child['display_name']}")
+
+        lessons = [l for l in child.get("lessons", []) if l["start"].startswith(target_iso)]
+        active = [l for l in lessons if not l["canceled"]]
+        if active:
+            first = dt.datetime.fromisoformat(active[0]["start"]).strftime("%Hh%M")
+            last = dt.datetime.fromisoformat(active[-1]["end"]).strftime("%Hh%M")
+            lines.append(f"  Cours : {first} → {last}")
+        for l in lessons:
+            if l["canceled"] or l.get("status"):
+                hour = dt.datetime.fromisoformat(l["start"]).strftime("%Hh%M")
+                status = l.get("status") or "Annulé"
+                lines.append(f"  ⚠ {hour} {l['subject']} : {status}")
+
+        todo = [h for h in child.get("homework", []) if h["date"] == target_iso and not h["done"]]
+        if todo:
+            lines.append(f"  Devoirs à faire ({len(todo)}) :")
+            for h in todo:
+                lines.append(f"   - {h['subject']} : {_short(h['description'])}")
+        else:
+            lines.append("  Pas de devoir non fait pour ce jour.")
+
+        new_grades = [g for g in child.get("grades", []) if g["date"] >= since]
+        if new_grades:
+            lines.append("  Nouvelles notes :")
+            for g in new_grades:
+                avg = f" (moy. classe {g['class_average']})" if g.get("class_average") else ""
+                lines.append(f"   - {g['subject']} : {g['grade']}/{g['out_of']}{avg}")
+
+        if child.get("unread_messages"):
+            lines.append(f"  ✉ {child['unread_messages']} message(s) non lu(s)")
+
+    for child_id, err in snapshot.get("errors", {}).items():
+        lines.append("")
+        lines.append(f"⚠ Erreur de récupération pour {child_id} : {err['message']}")
+
+    return "\n".join(lines)
+
+
+def _short(text: str, limit: int = 120) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def send_summary(text: str, notif: Notifications) -> list[str]:
+    """Envoie le résumé sur les canaux configurés. Renvoie les canaux utilisés."""
+    sent = []
+    title = text.splitlines()[0]
+    if notif.ntfy_enabled:
+        # Publication JSON : gère les accents dans le titre, contrairement aux en-têtes HTTP
+        server, _, topic = notif.ntfy_url.rstrip("/").rpartition("/")
+        headers = {}
+        if notif.ntfy_token:
+            headers["Authorization"] = f"Bearer {notif.ntfy_token}"
+        payload = {"topic": topic, "title": title, "message": text, "tags": ["school"]}
+        resp = requests.post(server, json=payload, headers=headers, timeout=15)
+        resp.raise_for_status()
+        sent.append("ntfy")
+    if notif.mail_enabled:
+        msg = EmailMessage()
+        msg["Subject"] = title
+        msg["From"] = notif.mail_from or notif.smtp_user
+        msg["To"] = ", ".join(notif.mail_to)
+        msg.set_content(text)
+        with smtplib.SMTP(notif.smtp_host, notif.smtp_port, timeout=30) as smtp:
+            smtp.starttls()
+            if notif.smtp_user:
+                smtp.login(notif.smtp_user, notif.smtp_password or "")
+            smtp.send_message(msg)
+        sent.append("mail")
+    if not sent:
+        log.info("Aucun canal de notification configuré, résumé non envoyé")
+    return sent
