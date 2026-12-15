@@ -28,7 +28,7 @@ def test_fetch_child(settings):
                                client_factory=lambda c: FakeClient(TODAY))
     assert [g["subject"] for g in data["grades"]] == ["Mathématiques"]  # récente, dédoublonnée
     assert data["grades"][0]["value_20"] == 15.0
-    assert len(data["homework"]) == 2
+    assert len(data["homework"]) == 3
     assert [l["subject"] for l in data["lessons"]] == ["Maths", "Physique", "EPS"]
     assert data["unread_messages"] == 2
 

@@ -14,6 +14,7 @@ children:
     ent: ent_auvergnerhonealpe
     child_name: ""         # à remplir seulement si plusieurs enfants dans cet établissement
     credentials: PRONOTE   # lit PRONOTE_USERNAME / PRONOTE_PASSWORD dans .env
+    revision: true         # Lucas : interros, cours PDF résumés par Claude, questions de révision
 
   - id: college
     display_name: "Prénom de la fille"
@@ -21,5 +22,16 @@ children:
     pronote_url: "https://YYYYYYYY.index-education.net/pronote/parent.html"
     ent: ent_auvergnerhonealpe
     credentials: PRONOTE   # même compte ENT parent pour les deux établissements
+
+# Préparation des interros (pour les enfants avec revision: true)
+revision:
+  tests_days: 21             # interros repérées sur les 21 prochains jours
+  courses_days: 60           # cours PDF récupérés sur les 60 derniers jours
+  questions_days_before: 4   # interro blanche préparée 4 jours avant
+  ai_max_per_run: 5          # au plus 5 PDF résumés par passage (ménage le quota Claude)
+  level: "lycée"
+
+# Adresse du tableau de bord vue depuis le téléphone, pour les liens des notifications
+public_url: "http://192.168.1.10:8085"
 
 notifications: {}          # les canaux se règlent dans .env

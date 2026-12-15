@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Révisions — {{ child.display_name }}</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#2f6fde; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171c; --card:#1d2129; --text:#e7e9ee; --muted:#9aa1ad; --line:#2c313b; --accent:#7aa7ff; --bad:#ff7b72; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1rem 1.25rem; flex-wrap:wrap; }
+  header h1 { font-size:1.2rem; margin:0; }
+  a { color:var(--accent); }
+  main { max-width:900px; margin:0 auto; padding:0 1.25rem 2rem; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:1rem 1.1rem; margin-bottom:1.25rem; }
+  h2 { font-size:1.1rem; margin:0 0 .5rem; }
+  h3 { font-size:1rem; margin:.2rem 0; }
+  .muted { color:var(--muted); font-size:.85rem; }
+  .error { color:var(--bad); font-size:.85rem; }
+  button { font:inherit; padding:.4rem .85rem; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; }
+  details { border-top:1px solid var(--line); padding:.5rem 0; }
+  details:first-of-type { border-top:0; }
+  summary { cursor:pointer; }
+  .md { overflow-wrap:anywhere; }
+  .md table { border-collapse:collapse; } .md td, .md th { border:1px solid var(--line); padding:.2rem .4rem; }
+  .test { border-top:1px solid var(--line); padding:.6rem 0; }
+  .test:first-of-type { border-top:0; }
+  .row { display:flex; justify-content:space-between; gap:.75rem; align-items:baseline; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Révisions — {{ child.display_name }}</h1><a href="/">← Tableau de bord</a></div>
+  <form method="post" action="/revision/{{ child.id }}/process">
+    <button type="submit" {{ "disabled" if busy }}>{{ "Préparation en cours…" if busy else "Résumer les nouveaux cours" }}</button>
+  </form>
+</header>
+<main>
+  <section>
+    <h2>Interros à venir</h2>
+    {% for t in tests %}
+    <div class="test">
+      <div class="row">
+        <h3>{{ t.subject }} — {{ t.date | fr_date }}</h3>
+        <form method="post" action="/revision/{{ child.id }}/questions?key={{ t.key | urlencode }}">
+          <button type="submit" {{ "disabled" if busy }}>{{ "Refaire les questions" if t.questions else "Préparer les questions maintenant" }}</button>
+        </form>
+      </div>
+      {% if t.description %}<div class="muted">{{ t.description }}</div>{% endif %}
+      <div class="muted">Repérée via : {{ t.sources | join(", ") }}</div>
+      {% if t.questions_error %}<div class="error">Questions non générées : {{ t.questions_error }}</div>{% endif %}
+      {% if t.questions %}
+      <details open><summary>Interro blanche ({{ t.questions_at[:16].replace("T", " à ") }})</summary><div class="md">{{ t.questions | markdown }}</div></details>
+      {% else %}<div class="muted">Les questions seront préparées automatiquement quelques jours avant.</div>{% endif %}
+    </div>
+    {% else %}<p class="muted">Aucune interro repérée dans Pronote pour les prochaines semaines.</p>{% endfor %}
+  </section>
+
+  <section>
+    <h2>Cours par matière</h2>
+    {% if pending %}<p class="muted">{{ pending }} cours en attente de résumé.</p>{% endif %}
+    {% for subject, files in subjects %}
+    <details>
+      <summary><strong>{{ subject }}</strong> <span class="muted">— {{ files | length }} cours</span></summary>
+      {% for f in files %}
+      <details>
+        <summary>{{ f.date | fr_date }} · {{ f.name }}</summary>
+        <p><a href="/revision/{{ child.id }}/pdf/{{ f.key }}" target="_blank">Ouvrir le PDF</a>{% if f.context %} <span class="muted">— {{ f.context }}</span>{% endif %}</p>
+        {% if f.summary %}<div class="md">{{ f.summary | markdown }}</div>
+        {% elif f.error %}<div class="error">Résumé impossible : {{ f.error }}</div>
+        {% else %}<div class="muted">Résumé à venir.</div>{% endif %}
+      </details>
+      {% endfor %}
+    </details>
+    {% else %}<p class="muted">Aucun cours PDF récupéré pour l'instant.</p>{% endfor %}
+  </section>
+</main>
+</body>
+</html>

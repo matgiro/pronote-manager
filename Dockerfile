@@ -3,6 +3,12 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PRONOTE_CONFIG=/config/config.yaml PRONOTE_DATA_DIR=/data TZ=Europe/Paris
 
+# Claude Code (résumés IA avec le jeton `claude setup-token`)
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
+    && npm install -g @anthropic-ai/claude-code \
+    && rm -rf /var/lib/apt/lists/* /root/.npm
+ENV HOME=/data/claude-home
+
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
