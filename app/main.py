@@ -255,6 +255,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "next_day": daily.next_day(data, today),
             "unread": data.get("unread_messages"),
             "informations_ok": data.get("informations") is not None,
+            "informations_error": data.get("informations_error"),
+            "informations_count": len(data.get("informations") or []),
         })
         if full:
             view.update({

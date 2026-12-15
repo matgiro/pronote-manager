@@ -160,6 +160,9 @@ def fetch_child(
     except Exception as exc:
         log.warning("Informations Pronote indisponibles pour %s : %s", child.id, exc)
         informations = None
+        informations_error = f"{type(exc).__name__}: {exc}"
+    else:
+        informations_error = None
 
     from . import revision
 
@@ -188,6 +191,7 @@ def fetch_child(
         "unread_messages": unread,
         "discussions": discussions,
         "informations": informations,
+        "informations_error": informations_error,
     }
 
 
@@ -205,32 +209,41 @@ def fetch_informations(client: Any, today: dt.date, days: int, max_items: int,
     items.sort(key=lambda pair: pair[0], reverse=True)
     # Le texte est souvent déjà dans la liste renvoyée par Pronote : on le lit là d'abord,
     # la requête de détail de pronotepy échoue sur certains comptes parents.
-    inline = _inline_information_contents(client)
+    try:
+        inline = _inline_information_contents(client)
+    except Exception as exc:  # le texte est un plus : la liste doit toujours s'afficher
+        log.warning("Textes des informations non lus : %s: %s", type(exc).__name__, exc)
+        inline = {}
     result = []
     for when, info in items[:max_items]:
-        content, attachments = inline.get(str(info.id), ("", []))
-        if not content:
-            try:
-                content = info.content
-            except Exception as exc:
-                log.warning("Texte de l'information « %s » illisible : %s: %s", info.title, type(exc).__name__, exc)
-        if not attachments:
-            try:
-                attachments = list(info.attachments)
-            except Exception:
-                attachments = []
-        attachments = [_keep_attachment(client, a, files_dir, str(info.id)) for a in attachments]
-        result.append({
+        entry = {
             "id": str(info.id),
-            "title": (info.title or "").strip() or "(sans titre)",
-            "author": info.author or "",
-            "category": info.category or "",
+            "title": (getattr(info, "title", None) or "").strip() or "(sans titre)",
+            "author": getattr(info, "author", None) or "",
+            "category": getattr(info, "category", None) or "",
             "date": when.isoformat(timespec="minutes"),
-            "read": bool(info.read),
-            "survey": bool(info.survey),
-            "content": _clean_text(html_to_text(content))[:MAX_MESSAGE_CHARS],
-            "attachments": attachments,
-        })
+            "read": bool(getattr(info, "read", True)),
+            "survey": bool(getattr(info, "survey", False)),
+            "content": "",
+            "attachments": [],
+        }
+        result.append(entry)
+        try:
+            content, attachments = inline.get(entry["id"], ("", []))
+            if not content:
+                try:
+                    content = info.content
+                except Exception as exc:
+                    log.warning("Texte de l'information « %s » illisible : %s: %s", entry["title"], type(exc).__name__, exc)
+            if not attachments:
+                try:
+                    attachments = list(info.attachments)
+                except Exception:
+                    attachments = []
+            entry["content"] = _clean_text(html_to_text(str(content or "")))[:MAX_MESSAGE_CHARS]
+            entry["attachments"] = [_keep_attachment(client, a, files_dir, entry["id"]) for a in attachments]
+        except Exception as exc:
+            log.warning("Information « %s » incomplète : %s: %s", entry["title"], type(exc).__name__, exc)
     return result
 
 

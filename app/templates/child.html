@@ -22,7 +22,8 @@
       {% set open_all = c.today_messages | length <= 3 %}
       {% for m in c.today_messages %}{% include "_message.html" %}{% endfor %}
     {% else %}<p class="empty">Aucun message reçu aujourd'hui.</p>{% endif %}
-    {% if not c.informations_ok %}<p class="help">Les informations de l'établissement n'ont pas pu être lues à la dernière récupération.</p>{% endif %}
+    {% if not c.informations_ok %}<p class="error">Les informations de l'établissement n'ont pas pu être lues : {{ c.informations_error or "erreur inconnue" }}</p>
+    {% else %}<p class="help">{{ c.informations_count }} information(s) Pronote sur les derniers jours.</p>{% endif %}
 
     <h3>Jours précédents</h3>
     {% if c.recent_messages %}

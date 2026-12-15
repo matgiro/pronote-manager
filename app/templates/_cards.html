@@ -8,6 +8,7 @@
   {% set d = c.daily %}
   {% if not c.today_messages %}
     <p class="empty">Aucun message reçu aujourd'hui.</p>
+    {% if not c.informations_ok %}<p class="error">Informations Pronote non lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
   {% else %}
     {% if d.status == "pending" %}<p class="pending" data-pending>Claude résume les messages…</p>
     {% elif d.text and full %}<div class="summary">{{ d.text | md }}</div>
