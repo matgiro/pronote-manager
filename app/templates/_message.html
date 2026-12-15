@@ -1,0 +1,10 @@
+<details class="disc {{ 'unread' if m.unread }}" {{ "open" if open_all }}>
+  <summary>
+    <span><span class="subj">{{ m.title }}</span><br><span class="date">{{ m.category }} · {{ m.author }}{% if m.survey %} · sondage{% endif %}</span></span>
+    <span class="date">{{ m.date | frdt }}</span>
+  </summary>
+  <div class="msg"><div class="body">{% if m.content %}{{ m.content }}{% else %}<span class="empty">Pronote n'a pas transmis le texte de ce message.</span>{% endif %}</div>
+    {% for a in m.attachments %}<div><a href="{{ ('/pj/' ~ child_id ~ '/' ~ a.local) if a.local else a.url }}" target="_blank" rel="noopener">📎 {{ a.name }}</a></div>{% endfor %}
+    {% if m.kind == "discussion" %}<div><a href="/discussions#d-{{ m.id }}">Voir la discussion →</a></div>{% endif %}
+  </div>
+</details>

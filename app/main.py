@@ -22,9 +22,9 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import children as children_mod, claude, fetcher, qrlogin
+from . import children as children_mod, claude, daily, fetcher, qrlogin
 from .config import Settings, load_settings
-from .render import fr_datetime, mini_markdown
+from .render import fr_datetime, mini_markdown, section
 from .revision import RevisionService, _fr_date
 from .store import Store
 from .summary import JOURS, build_summary, notify, send_summary
@@ -38,6 +38,7 @@ log = logging.getLogger("pronote")
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 TEMPLATES.env.filters["md"] = mini_markdown
 TEMPLATES.env.filters["frdt"] = fr_datetime
+TEMPLATES.env.filters["section"] = section
 
 
 def _markdown(text: str | None) -> Markup:
@@ -97,8 +98,44 @@ class Service:
                 # Notifications, résumés et questions : peut prendre plusieurs minutes
                 self.run(rev.process, data.get("tests", []), self.today(), background=background)
         if self.settings.auto_summary:
-            # Résumé des discussions (Claude n'est rappelé que si elles ont changé)
-            self.run(self.summarize_discussions, background=background)
+            # Résumés Claude (rappelé seulement si les messages ont changé)
+            self.run(self.summarize_all, background=background)
+
+    def summarize_all(self) -> None:
+        self.summarize_day()
+        self.summarize_discussions()
+
+    def summarize_day(self) -> None:
+        """Résumé Claude des messages reçus aujourd'hui par chaque enfant."""
+        today = self.today()
+        snap = self.store.snapshot()
+        cfg = None
+        for child in self.settings.children:
+            data = snap["children"].get(child.id)
+            if not data:
+                continue
+            messages = daily.day_messages(data, today)
+            info = {"date": today.isoformat(), "count": len(messages)}
+            if not messages:
+                self.store.set_daily(child.id, {**info, "status": "empty"})
+                continue
+            cfg = cfg or self.claude.config()
+            prompt = daily.prompt(child.display_name, messages, _fr_long_date(today))
+            key = claude.SummaryCache.key(prompt, cfg)
+            cached = self.summaries.get(key)
+            if cached:
+                self.store.set_daily(child.id, {**cached, **info, "status": "ok"})
+                continue
+            self.store.set_daily(child.id, {**info, "status": "pending"})
+            try:
+                text = self.ask(prompt, cfg, daily.SYSTEM)
+            except Exception as exc:
+                log.warning("Résumé du jour impossible pour %s : %s", child.id, exc)
+                self.store.set_daily(child.id, {**info, "status": "error", "error": str(exc)})
+                continue
+            value = {"text": text, "at": _now_iso(self.tz)}
+            self.summaries.put(key, value)
+            self.store.set_daily(child.id, {**value, **info, "status": "ok"})
 
     @staticmethod
     def run(fn, *args, background: bool = True) -> None:
@@ -199,31 +236,117 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     app.state.service = service
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
+    def _child_view(snap: dict, child, today: dt.date, full: bool = False) -> dict:
+        data = snap["children"].get(child.id)
+        summary = (snap.get("daily") or {}).get(child.id) or {}
+        if summary.get("date") != today.isoformat():
+            summary = {}
+        view = {
+            "id": child.id, "name": child.first_name or child.display_name, "missing": data is None,
+            "error": (snap.get("errors") or {}).get(child.id), "revision": child.id in service.revision,
+            "daily": summary,
+        }
+        if data is None:
+            return view
+        view.update({
+            "fetched_at": data.get("fetched_at"),
+            "today_messages": daily.day_messages(data, today),
+            "tests": daily.upcoming_tests(data, today, None if full else 4),
+            "next_day": daily.next_day(data, today),
+            "unread": data.get("unread_messages"),
+            "informations_ok": data.get("informations") is not None,
+            "informations_error": data.get("informations_error"),
+            "informations_count": len(data.get("informations") or []),
+        })
+        if full:
+            view.update({
+                "recent_messages": [m for m in daily.received_messages(
+                    data, today - dt.timedelta(days=settings.informations_days)) if m["date"][:10] != today.isoformat()],
+                "homework": data.get("homework", []), "grades": data.get("grades", []),
+                "lessons": data.get("lessons", []),
+            })
+        return view
+
+    def _tabs(active: str) -> list[dict]:
+        tabs = [{"href": "/", "label": "Les deux" if len(settings.children) == 2 else "Tous", "active": active == ""}]
+        tabs += [{"href": f"/enfant/{c.id}", "label": c.first_name or c.display_name, "active": active == c.id}
+                 for c in settings.children]
+        return tabs
+
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
         snap = service.store.snapshot()
         today = service.today()
-        return TEMPLATES.TemplateResponse(
-            request,
-            "index.html",
-            {
-                "children": [snap["children"].get(c.id) or {"id": c.id, "display_name": c.display_name, "missing": True}
-                             for c in settings.children],
-                "errors": snap.get("errors", {}),
-                "updated_at": snap.get("updated_at"),
-                "today": today.isoformat(),
-                "days": _week_days(today),
-                "revision_ids": list(service.revision),
-            },
-        )
+        return TEMPLATES.TemplateResponse(request, "home.html", {
+            "children": [_child_view(snap, c, today) for c in settings.children],
+            "tabs": _tabs(""), "updated_at": snap.get("updated_at"), "today_label": _fr_long_date(today),
+        })
+
+    @app.get("/enfant/{child_id}", response_class=HTMLResponse)
+    def child_page(request: Request, child_id: str):
+        child = next((c for c in settings.children if c.id == child_id), None)
+        if child is None:
+            raise HTTPException(404, "Enfant inconnu")
+        snap = service.store.snapshot()
+        today = service.today()
+        return TEMPLATES.TemplateResponse(request, "child.html", {
+            "c": _child_view(snap, child, today, full=True), "tabs": _tabs(child_id),
+            "updated_at": snap.get("updated_at"), "today_label": _fr_long_date(today),
+            "days": _week_days(today),
+        })
+
+    @app.get("/pj/{child_id}/{info_id}/{name}")
+    def attachment(child_id: str, info_id: str, name: str):
+        """Pièce jointe d'une information, gardée sur le serveur."""
+        root = (settings.data_dir / "pieces-jointes").resolve()
+        path = (root / child_id / info_id / name).resolve()
+        if root not in path.parents or not path.is_file():
+            raise HTTPException(404, "Pièce jointe introuvable")
+        return FileResponse(path, filename=name, content_disposition_type="inline")
+
+    @app.get("/api/debug/informations/{child_id}")
+    def debug_informations(child_id: str):
+        """Diagnostic : ce que Pronote renvoie pour les informations de cet enfant."""
+        child = next((c for c in settings.children if c.id == child_id), None)
+        if child is None:
+            raise HTTPException(404, "Enfant inconnu")
+        client = service.client_factory(child)
+        out: dict = {"client": type(client).__name__}
+        try:
+            resp = client.post("PageActualites", 8, {"modesAffActus": {"_T": 26, "V": "[0..3]"}})
+            modes = resp["dataSec"]["data"]["listeModesAff"]
+            raws = [r for m in modes for r in (m.get("listeActualites") or {}).get("V", [])]
+            out["liste"] = len(raws)
+            if raws:
+                first = raws[0]
+                out["premier_cles"] = sorted(first)
+                out["premier"] = {k: v for k, v in first.items() if k in ("N", "L", "listeQuestions", "genrePublic", "public", "elementsPublic")}
+        except Exception as exc:
+            out["liste_erreur"] = f"{type(exc).__name__}: {exc}"
+            raws = []
+        details = []
+        for r in raws[:2]:
+            d = fetcher.information_detail(client, str(r.get("N")), debug=True)
+            details.append({"titre": r.get("L"), "variante": d.get("variant"), "texte": (d.get("text") or "")[:300],
+                            "pj": [a.name for a in d.get("attachments", [])], "erreurs": d.get("errors"),
+                            "cles": d.get("raw_keys")})
+        out["details"] = details
+        return out
+
+    @app.get("/api/daily/status")
+    def daily_status():
+        snap = service.store.snapshot()
+        return {cid: v.get("status") for cid, v in (snap.get("daily") or {}).items()}
 
     @app.post("/refresh")
     def refresh(back: str = "/"):
+        allowed = {"/", "/discussions"} | {f"/enfant/{c.id}" for c in settings.children}
+        back = back if back in allowed else "/"
         if back == "/discussions":
             service.refresh_in_background()
         else:
             service.refresh(background=background)
-        return RedirectResponse(back if back in ("/", "/discussions") else "/", status_code=303)
+        return RedirectResponse(back, status_code=303)
 
     @app.get("/discussions", response_class=HTMLResponse)
     def discussions_page(request: Request):

@@ -23,6 +23,7 @@ class Store:
             except (OSError, json.JSONDecodeError) as exc:
                 log.warning("Cache illisible, ignoré : %s", exc)
         self._data.setdefault("summaries", {})
+        self._data.setdefault("daily", {})
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -49,6 +50,15 @@ class Store:
                 summary = {**summary, "text": previous["text"], "at": previous.get("at"),
                            "via": previous.get("via"), "model": previous.get("model")}
             self._data["summaries"][child_id] = summary
+            self._save()
+
+    def set_daily(self, child_id: str, value: dict[str, Any]) -> None:
+        """Résumé des messages du jour d'un enfant ; garde le texte précédent du même jour."""
+        with self._lock:
+            previous = self._data["daily"].get(child_id, {})
+            if "text" not in value and previous.get("text") and previous.get("date") == value.get("date"):
+                value = {**value, "text": previous["text"], "at": previous.get("at")}
+            self._data["daily"][child_id] = value
             self._save()
 
     def _save(self) -> None:

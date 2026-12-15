@@ -73,6 +73,17 @@ def build_summary(snapshot: dict[str, Any], today: dt.date) -> str:
                 when = "DEMAIN" if t["date"] == target_iso else format_day(dt.date.fromisoformat(t["date"]))
                 lines.append(f"   - {when} : {t['subject']}")
 
+        today_iso = today.isoformat()
+        infos = [i for i in child.get("informations") or [] if i["date"][:10] == today_iso]
+        received = [m for d in child.get("discussions") or [] for m in d.get("messages", [])
+                    if m["author"] != "Moi" and m["date"][:10] == today_iso]
+        if infos or received:
+            lines.append(f"  Messages du jour ({len(infos) + len(received)}) :")
+            day = (snapshot.get("daily", {}).get(child_id) or {})
+            en_bref = section(day.get("text") or "", "En bref") if day.get("date") == today_iso else ""
+            if en_bref:
+                lines.append(f"   {_short(en_bref, 400)}")
+            lines.extend(f"   - {i['title']} ({i['author']})" for i in infos)
         if child.get("unread_messages"):
             lines.append(f"  ✉ {child['unread_messages']} message(s) non lu(s)")
         resume = (snapshot.get("summaries", {}).get(child_id) or {}).get("text")

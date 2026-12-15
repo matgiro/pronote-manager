@@ -1,0 +1,14 @@
+<header>
+  <div>
+    <h1>Pronote</h1>
+    <small>{{ today_label | capitalize }}{% if updated_at %} · mis à jour à {{ updated_at[11:16].replace(":", "h") }}{% endif %}</small>
+  </div>
+  <nav>
+    <a href="/discussions">✉ Discussions</a>
+    <a href="/settings">⚙</a>
+    <form method="post" action="/refresh?back={{ back }}"><button type="submit">Actualiser</button></form>
+  </nav>
+</header>
+<div class="tabs" role="tablist">
+  {% for t in tabs %}<a role="tab" href="{{ t.href }}" class="{{ 'on' if t.active }}" aria-selected="{{ 'true' if t.active else 'false' }}">{{ t.label }}</a>{% endfor %}
+</div>

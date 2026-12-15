@@ -44,7 +44,8 @@ class FakeClient:
         ]
 
     def lessons(self, start, end):
-        nxt = self.today + dt.timedelta(days=1)
+        from app.summary import next_school_day
+        nxt = next_school_day(self.today)
         at = lambda h: dt.datetime.combine(nxt, dt.time(h))
         mk = lambda h, s, num=0, canceled=False, status=None, test=False: NS(
             id=f"L{h}{s}", start=at(h), end=at(h + 1), subject=subj(s), teacher_name="M. X",
@@ -57,6 +58,16 @@ class FakeClient:
 
     def post(self, *args, **kwargs):
         raise RuntimeError("pas de cahier de textes dans le faux client")
+
+    def information_and_surveys(self, date_from=None, date_to=None, only_unread=False):
+        t = dt.datetime.combine(self.today, dt.time(8, 15))
+        mk = lambda i, title, days, text, read=False: NS(
+            id=i, title=title, author="Principal adjoint", read=read, survey=False, category="Information",
+            start_date=t - dt.timedelta(days=days), creation_date=t - dt.timedelta(days=days), content=text,
+            attachments=[NS(name="circulaire.pdf", url="https://exemple/circulaire.pdf")] if i == "i1" else [])
+        return [mk("i1", "Conseil de classe", 0, "Le conseil de classe aura lieu jeudi à 17h."),
+                mk("i2", "Photo de classe", 3, "Les photos sont disponibles.", read=True),
+                mk("i3", "Rentrée", 60, "Bonne rentrée")]
 
     def discussions(self, only_unread=False):
         t = dt.datetime.combine(self.today, dt.time(9, 30))

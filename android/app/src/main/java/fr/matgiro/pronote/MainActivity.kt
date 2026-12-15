@@ -82,7 +82,7 @@ class MainActivity : Activity() {
 
     private fun serverUrl(): String = prefs.getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER
 
-    private fun startUrl(): String = serverUrl() + "/discussions"
+    private fun startUrl(): String = serverUrl() + "/"
 
     // Pont pour la page ⚙ Réglages : bouton « Changer l'adresse du serveur »
     inner class Bridge {

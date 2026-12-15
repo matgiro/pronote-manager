@@ -87,6 +87,8 @@ def fetch_child(
     client = client_factory(child)
 
     # Devoirs : d'aujourd'hui à today + homework_days
+    raw_homework = list(client.homework(today, today + dt.timedelta(days=max(settings.homework_days, settings.tests_days))))
+    homework_end = (today + dt.timedelta(days=settings.homework_days)).isoformat()
     homework = [
         {
             "date": hw.date.isoformat(),
@@ -94,7 +96,8 @@ def fetch_child(
             "description": (hw.description or "").strip(),
             "done": bool(hw.done),
         }
-        for hw in client.homework(today, today + dt.timedelta(days=settings.homework_days))
+        for hw in raw_homework
+        if hw.date.isoformat() <= homework_end
     ]
     homework.sort(key=lambda h: (h["date"], h["subject"]))
 
@@ -151,15 +154,25 @@ def fetch_child(
         log.warning("Messagerie indisponible pour %s : %s", child.id, exc)
         discussions, unread = None, None
 
-    extra: dict[str, Any] = {}
-    if child.revision:
-        from . import revision
+    try:
+        informations = fetch_informations(client, today, settings.informations_days, settings.informations_max,
+                                          files_dir=settings.data_dir / "pieces-jointes" / child.id)
+    except Exception as exc:
+        log.warning("Informations Pronote indisponibles pour %s : %s", child.id, exc)
+        informations = None
+        informations_error = f"{type(exc).__name__}: {exc}"
+    else:
+        informations_error = None
 
-        try:
-            extra["tests"] = revision.find_tests(client, today, settings.tests_days)
-        except Exception as exc:
-            log.warning("Interros non récupérées pour %s : %s", child.id, exc)
-            extra["tests"] = []
+    from . import revision
+
+    extra: dict[str, Any] = {}
+    try:  # interros à venir, pour chaque enfant
+        extra["tests"] = revision.find_tests(client, today, settings.tests_days, homework=raw_homework)
+    except Exception as exc:
+        log.warning("Interros non récupérées pour %s : %s", child.id, exc)
+        extra["tests"] = []
+    if child.revision:
         if course_library is not None:
             try:
                 extra["new_courses"] = revision.harvest_courses(
@@ -177,7 +190,176 @@ def fetch_child(
         "lessons": lessons,
         "unread_messages": unread,
         "discussions": discussions,
+        "informations": informations,
+        "informations_error": informations_error,
     }
+
+
+def fetch_informations(client: Any, today: dt.date, days: int, max_items: int,
+                       files_dir: Any = None) -> list[dict]:
+    """Informations reçues (onglet « Informations & sondages ») depuis `days` jours.
+    Lire le contenu ne les marque pas comme lues dans Pronote."""
+    since = dt.datetime.combine(today - dt.timedelta(days=days), dt.time())
+    items = []
+    for info in client.information_and_surveys():
+        when = info.start_date or info.creation_date
+        if when is None or _naive(when) < since:
+            continue
+        items.append((_naive(when), info))
+    items.sort(key=lambda pair: pair[0], reverse=True)
+    # Le texte est souvent déjà dans la liste renvoyée par Pronote : on le lit là d'abord,
+    # la requête de détail de pronotepy échoue sur certains comptes parents.
+    try:
+        inline = _inline_information_contents(client)
+    except Exception as exc:  # le texte est un plus : la liste doit toujours s'afficher
+        log.warning("Textes des informations non lus : %s: %s", type(exc).__name__, exc)
+        inline = {}
+    result = []
+    for when, info in items[:max_items]:
+        entry = {
+            "id": str(info.id),
+            "title": (getattr(info, "title", None) or "").strip() or "(sans titre)",
+            "author": getattr(info, "author", None) or "",
+            "category": getattr(info, "category", None) or "",
+            "date": when.isoformat(timespec="minutes"),
+            "read": bool(getattr(info, "read", True)),
+            "survey": bool(getattr(info, "survey", False)),
+            "content": "",
+            "attachments": [],
+        }
+        result.append(entry)
+        try:
+            content, attachments = inline.get(entry["id"], ("", []))
+            if not content:
+                detail = information_detail(client, entry["id"])
+                if detail.get("text") or detail.get("attachments"):
+                    content = detail["text"]
+                    attachments = attachments or detail["attachments"]
+                else:
+                    try:  # méthode de pronotepy, en dernier recours
+                        content = info.content
+                        attachments = attachments or list(info.attachments)
+                    except Exception as exc:
+                        log.warning("Texte de l'information « %s » illisible : %s ; %s: %s", entry["title"],
+                                    detail.get("errors"), type(exc).__name__, exc)
+            entry["content"] = _clean_text(html_to_text(str(content or "")))[:MAX_MESSAGE_CHARS]
+            entry["attachments"] = [_keep_attachment(client, a, files_dir, entry["id"]) for a in attachments]
+        except Exception as exc:
+            log.warning("Information « %s » incomplète : %s: %s", entry["title"], type(exc).__name__, exc)
+    return result
+
+
+def _detail_variants(client: Any) -> list[tuple[str, dict]]:
+    """Destinataires possibles de la requête de détail. pronotepy envoie l'identifiant du
+    compte connecté ; sur un compte parent, Pronote attend parfois celui de l'enfant."""
+    variants = []
+    info_id = getattr(getattr(client, "info", None), "id", None)
+    child = getattr(client, "_selected_child", None)
+    if child is not None:
+        variants += [("enfant/4", {"N": child.id, "G": 4}), ("enfant/3", {"N": child.id, "G": 3})]
+    if info_id:
+        variants.append(("compte/4", {"N": info_id, "G": 4}))
+    return variants
+
+
+def information_detail(client: Any, info_id: str, debug: bool = False) -> dict:
+    """Texte et pièces jointes d'une information, par la requête de détail de Pronote."""
+    errors = []
+    for name, public in _detail_variants(client):
+        try:
+            resp = client.post("PageActualites", 8, {
+                "actualite": {"N": info_id, "genrePublic": 4, "public": public},
+                "genreRequeteActualite": 1, "modeAffActu": 0,
+            })
+            data = resp["dataSec"]["data"]
+            questions = ((data.get("detailsActualite") or {}).get("listeQuestions") or {}).get("V", [])
+            texts = [str((q.get("texte") or {}).get("V") or "") for q in questions]
+            attachments = []
+            for q in questions:
+                for pj in (q.get("listePiecesJointes") or {}).get("V", []):
+                    try:
+                        attachments.append(pronotepy.dataClasses.Attachment(client, pj))
+                    except Exception:
+                        pass
+            text = "\n\n".join(t for t in texts if t)
+            if text or attachments:
+                result = {"variant": name, "text": text, "attachments": attachments, "errors": errors}
+                if debug:
+                    result["raw_keys"] = sorted(data)
+                return result
+            errors.append(f"{name}: vide (clés {sorted(data)})" if debug else f"{name}: vide")
+        except Exception as exc:
+            errors.append(f"{name}: {type(exc).__name__}: {exc}")
+    return {"text": "", "attachments": [], "errors": errors}
+
+
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+
+def _keep_attachment(client: Any, att: Any, files_dir: Any, info_id: str) -> dict:
+    """Les liens Pronote des pièces jointes expirent avec la session : on garde une copie."""
+    entry = {"name": att.name, "url": att.url}
+    if files_dir is None or getattr(att, "type", 1) != 1:
+        return entry
+    import re
+    from pathlib import Path
+
+    safe = re.sub(r"[^\w.\- ()]+", "_", att.name).strip(". ") or "fichier"
+    folder = Path(files_dir) / re.sub(r"[^\w-]+", "_", info_id)
+    path = folder / safe
+    try:
+        if not path.exists():
+            response = client.communication.session.get(att.url, stream=True, timeout=60)
+            response.raise_for_status()
+            folder.mkdir(parents=True, exist_ok=True)
+            size = 0
+            with open(path.with_suffix(path.suffix + ".part"), "wb") as handle:
+                for block in response.iter_content(65536):
+                    size += len(block)
+                    if size > MAX_ATTACHMENT_BYTES:
+                        raise ValueError("pièce jointe trop grosse")
+                    handle.write(block)
+            path.with_suffix(path.suffix + ".part").replace(path)
+        entry["local"] = f"{folder.name}/{safe}"
+    except Exception as exc:
+        log.warning("Pièce jointe « %s » non téléchargée : %s", att.name, exc)
+    return entry
+
+
+def _inline_information_contents(client: Any) -> dict[str, tuple[str, list]]:
+    """Texte et pièces jointes de chaque information, lus dans la liste « PageActualites »."""
+    try:
+        resp = client.post("PageActualites", 8, {"modesAffActus": {"_T": 26, "V": "[0..3]"}})
+        modes = resp["dataSec"]["data"]["listeModesAff"]
+    except Exception as exc:
+        log.debug("Liste brute des informations indisponible : %s", exc)
+        return {}
+    out: dict[str, tuple[str, list[dict]]] = {}
+    for mode in modes:
+        for raw in (mode.get("listeActualites") or {}).get("V", []):
+            texts, attachments = [], []
+            for question in (raw.get("listeQuestions") or {}).get("V", []):
+                text = (question.get("texte") or {}).get("V")
+                if text:
+                    texts.append(str(text))
+                for pj in (question.get("listePiecesJointes") or {}).get("V", []):
+                    try:
+                        attachments.append(pronotepy.dataClasses.Attachment(client, pj))
+                    except Exception as exc:
+                        log.debug("Pièce jointe illisible : %s", exc)
+            if "N" in raw and (texts or attachments):
+                out[str(raw["N"])] = ("\n\n".join(texts), attachments)
+    return out
+
+
+def html_to_text(html: str | None) -> str:
+    """HTML de Pronote -> texte, en gardant les retours à la ligne."""
+    import re
+    from html import unescape
+
+    text = re.sub(r"(?i)<br\s*/?>|</(p|div|li|h[1-6]|tr)>", "\n", html or "")
+    text = re.sub(r"(?i)<li[^>]*>", "- ", text)
+    return unescape(re.sub(r"<[^>]+>", "", text)).replace("\xa0", " ")
 
 
 def fetch_discussions(client: Any, today: dt.date, days: int, max_checked: int) -> list[dict]:

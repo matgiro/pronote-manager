@@ -92,7 +92,8 @@ def test_discussions_summary(settings):
     service.ask = fake_ask
     with TestClient(app) as client:
         service.refresh(background=False)  # récupère puis résume
-        assert len(calls) == 2  # un résumé par enfant
+        calls[:] = [c for c in calls if "Discussions Pronote" in c]  # sans les résumés du jour
+        assert len(calls) == 2  # un résumé des discussions par enfant
         assert "Prévoir 5 € et un pique-nique" in calls[0] and "Moi :" in calls[0]
         service.summarize_discussions()
         assert len(calls) == 2  # rien de nouveau : cache
@@ -253,3 +254,75 @@ def test_qrcode_login(settings, tmp_path, monkeypatch):
         assert res.status_code == 200, res.text
         assert "connecté par QR code ✓" in client.get("/settings").text
         assert client.delete("/api/children/college/qrcode").status_code == 200
+
+
+def test_daily_dashboard(settings):
+    prompts = []
+
+    def fake_ask(prompt, cfg, system=""):
+        prompts.append(prompt)
+        return "## En bref\nConseil de classe jeudi à 17h.\n## À faire\n- Prévoir 5 € pour la sortie.\n## Message par message\n- « Conseil de classe » : jeudi."
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    service = app.state.service
+    service.ask = fake_ask
+    with TestClient(app) as client:
+        service.refresh(background=False)
+        day_prompts = [p for p in prompts if "reçus aujourd'hui" in p]
+        assert len(day_prompts) == 2
+        assert "conseil de classe aura lieu jeudi" in day_prompts[0] and "Prévoir 5 €" in day_prompts[0]
+        assert "Photo de classe" not in day_prompts[0] and "Merci, c'est noté" not in day_prompts[0]
+
+        home = client.get("/").text
+        assert 'href="/enfant/lycee"' in home and 'href="/enfant/college"' in home  # bascule
+        assert "Conseil de classe jeudi à 17h." in home and "Prévoir 5 € pour la sortie." in home
+        assert "<b>08h00</b> → <b>10h00</b>" in home and "Prof. absent" in home
+        assert "Physique" in home  # interro repérée dans l'emploi du temps, pour les deux enfants
+        assert home.count("Interros à venir") == 2
+
+        page = client.get("/enfant/college").text
+        assert 'class="on"' in page and "Le conseil de classe aura lieu jeudi à 17h." in page
+        assert "circulaire.pdf" in page and "Photo de classe" in page and "Rentrée" not in page
+        assert "Message par message" in page
+        assert client.get("/enfant/inconnu").status_code == 404
+        pj = settings.data_dir / "pieces-jointes" / "college" / "i1"
+        pj.mkdir(parents=True)
+        (pj / "a.pdf").write_bytes(b"%PDF")
+        assert client.get("/pj/college/i1/a.pdf").content == b"%PDF"
+        assert client.get("/pj/college/..%2F..%2Fsnapshot.json/x").status_code == 404
+
+        assert "Messages du jour (2)" in client.get("/summary").text
+
+
+def test_information_content_from_list(tmp_path):
+    from types import SimpleNamespace as NS
+
+    raw = {"N": "42", "listeQuestions": {"V": [{"texte": {"V": "<div>Bonjour,</div><div>Vous trouverez le&nbsp;<b>compte rendu</b>.</div>"},
+                                                "listePiecesJointes": {"V": [{"L": "CR conseil.pdf", "N": "7", "G": 1}]}}]}}
+
+    class Resp:
+        status_code = 200
+        def raise_for_status(self): pass
+        def iter_content(self, n): yield b"%PDF-1.4 test"
+
+    class Info:  # contenu de détail illisible, comme chez Matthieu
+        id, title, author, read, survey, category = "42", "Compte rendu", "M. L", False, False, "Divers"
+        start_date = creation_date = dt.datetime.combine(dt.date.today(), dt.time(9))
+        @property
+        def content(self): raise KeyError("detailsActualite")
+        @property
+        def attachments(self): raise KeyError("detailsActualite")
+
+    class Client:
+        communication = NS(root_site="https://x", encryption=NS(aes_encrypt=lambda b: b"\x01"),
+                           session=NS(get=lambda url, **kw: Resp()))
+        attributes = {"h": "1"}
+        def information_and_surveys(self): return [Info()]
+        def post(self, name, *a, **k):
+            assert name == "PageActualites"
+            return {"dataSec": {"data": {"listeModesAff": [{"listeActualites": {"V": [raw]}}]}}}
+
+    [info] = fetcher.fetch_informations(Client(), dt.date.today(), 14, 40, files_dir=tmp_path / "pj")
+    assert info["content"] == "Bonjour,\nVous trouverez le compte rendu."
+    assert info["attachments"][0]["name"] == "CR conseil.pdf" and info["attachments"][0]["local"] == "42/CR conseil.pdf"
+    assert (tmp_path / "pj" / "42" / "CR conseil.pdf").read_bytes().startswith(b"%PDF")

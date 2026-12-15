@@ -58,7 +58,7 @@
 
       <h3>{{ discs | length }} discussion{{ "s" if discs | length > 1 }}</h3>
       {% for d in discs %}
-      <details class="disc {{ 'unread' if d.unread }}">
+      <details class="disc {{ 'unread' if d.unread }}" id="d-{{ d.id }}">
         <summary>
           <span><span class="subj">{{ d.subject }}</span><br>
             <span class="date">{{ d.messages[-1].author }} · {{ d.last_date | frdt }}</span></span>
