@@ -54,6 +54,7 @@ def fetch_child(
     settings: Settings,
     today: dt.date | None = None,
     client_factory: ClientFactory = make_client,
+    course_library: Any = None,
 ) -> dict[str, Any]:
     today = today or dt.date.today()
     client = client_factory(child)
@@ -123,7 +124,25 @@ def fetch_child(
         log.warning("Messagerie indisponible pour %s : %s", child.id, exc)
         discussions, unread = None, None
 
+    extra: dict[str, Any] = {}
+    if child.revision:
+        from . import revision
+
+        try:
+            extra["tests"] = revision.find_tests(client, today, settings.tests_days)
+        except Exception as exc:
+            log.warning("Interros non récupérées pour %s : %s", child.id, exc)
+            extra["tests"] = []
+        if course_library is not None:
+            try:
+                extra["new_courses"] = revision.harvest_courses(
+                    client, course_library, today, settings.courses_days
+                )
+            except Exception as exc:
+                log.warning("Cours PDF non récupérés pour %s : %s", child.id, exc)
+
     return {
+        **extra,
         "id": child.id,
         "display_name": child.display_name,
         "homework": homework,

@@ -28,7 +28,7 @@ def test_fetch_child(settings):
                                client_factory=lambda c: FakeClient(TODAY))
     assert [g["subject"] for g in data["grades"]] == ["Mathématiques"]  # récente, dédoublonnée
     assert data["grades"][0]["value_20"] == 15.0
-    assert len(data["homework"]) == 2
+    assert len(data["homework"]) == 3
     assert [l["subject"] for l in data["lessons"]] == ["Maths", "Physique", "EPS"]
     assert data["unread_messages"] == 2
     discs = data["discussions"]
@@ -91,7 +91,7 @@ def test_discussions_summary(settings):
     service = app.state.service
     service.ask = fake_ask
     with TestClient(app) as client:
-        service.refresh()  # récupère puis résume
+        service.refresh(background=False)  # récupère puis résume
         assert len(calls) == 2  # un résumé par enfant
         assert "Prévoir 5 € et un pique-nique" in calls[0] and "Moi :" in calls[0]
         service.summarize_discussions()
@@ -119,7 +119,7 @@ def test_summary_error_keeps_page(settings):
     app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
     app.state.service.ask = failing
     with TestClient(app) as client:
-        app.state.service.refresh()
+        app.state.service.refresh(background=False)
         page = client.get("/discussions").text
         assert "Résumé impossible : Claude n&#39;est pas connecté" in page
 

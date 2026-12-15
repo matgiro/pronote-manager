@@ -66,6 +66,13 @@ def build_summary(snapshot: dict[str, Any], today: dt.date) -> str:
                 avg = f" (moy. classe {g['class_average']})" if g.get("class_average") else ""
                 lines.append(f"   - {g['subject']} : {g['grade']}/{g['out_of']}{avg}")
 
+        tests = [t for t in child.get("tests", []) if t["date"] <= (today + dt.timedelta(days=7)).isoformat()]
+        if tests:
+            lines.append("  Interros à venir :")
+            for t in tests:
+                when = "DEMAIN" if t["date"] == target_iso else format_day(dt.date.fromisoformat(t["date"]))
+                lines.append(f"   - {when} : {t['subject']}")
+
         if child.get("unread_messages"):
             lines.append(f"  ✉ {child['unread_messages']} message(s) non lu(s)")
         resume = (snapshot.get("summaries", {}).get(child_id) or {}).get("text")
@@ -92,8 +99,12 @@ def _short(text: str, limit: int = 120) -> str:
 
 def send_summary(text: str, notif: Notifications) -> list[str]:
     """Envoie le résumé sur les canaux configurés. Renvoie les canaux utilisés."""
+    return notify(text.splitlines()[0], text, notif)
+
+
+def notify(title: str, text: str, notif: Notifications) -> list[str]:
+    """Envoie une notification (ntfy et/ou e-mail). Renvoie les canaux utilisés."""
     sent = []
-    title = text.splitlines()[0]
     if notif.ntfy_enabled:
         # Publication JSON : gère les accents dans le titre, contrairement aux en-têtes HTTP
         server, _, topic = notif.ntfy_url.rstrip("/").rpartition("/")
@@ -117,5 +128,5 @@ def send_summary(text: str, notif: Notifications) -> list[str]:
             smtp.send_message(msg)
         sent.append("mail")
     if not sent:
-        log.info("Aucun canal de notification configuré, résumé non envoyé")
+        log.info("Aucun canal de notification configuré : « %s » non envoyé", title)
     return sent

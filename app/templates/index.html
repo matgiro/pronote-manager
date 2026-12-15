@@ -32,6 +32,7 @@
   details summary { cursor:pointer; padding:.25rem 0; }
   .badge { background:var(--accent); color:#fff; border-radius:999px; padding:.05rem .5rem; font-size:.75rem; }
   .empty { color:var(--muted); font-style:italic; }
+  a { color:var(--accent); }
 </style>
 </head>
 <body>
@@ -55,6 +56,18 @@
     {% if errors.get(child.id) %}<div class="error">Dernière récupération en erreur : {{ errors[child.id].message }}</div>{% endif %}
 
     {% if not child.missing %}
+    {% if child.id in revision_ids %}
+    <h3>Interros à venir</h3>
+    {% if child.tests %}
+    <ul>
+      {% for t in child.tests %}
+      <li class="row"><span class="subj">{{ t.subject }}</span><span class="date">{{ t.date | fr_date }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">Aucune interro repérée.</p>{% endif %}
+    <p><a href="/revision/{{ child.id }}">Cours, résumés et questions de révision →</a></p>
+    {% endif %}
+
     <h3>Devoirs</h3>
     {% set hw = child.homework %}
     {% if hw %}

@@ -11,6 +11,12 @@ RUN apt-get update -qq \
  && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/*
 
+# Claude Code (résumés IA avec le jeton `claude setup-token`)
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
+    && npm install -g @anthropic-ai/claude-code \
+    && rm -rf /var/lib/apt/lists/* /root/.npm
+ENV HOME=/data/claude-home
+
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
