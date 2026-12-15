@@ -36,6 +36,28 @@
     <p id="children-status" class="help" role="status"></p>
   </form>
 
+  <div class="card" id="qr-card">
+    <strong>Connexion Pronote par QR code</strong>
+    <p class="help">Si la connexion par l'ENT échoue (erreur EduConnect), connecte chaque enfant comme
+      l'appli mobile Pronote : dans Pronote sur ton PC (espace parents), clique sur l'icône
+      <b>QR code</b> en haut de la page, choisis un code à 4 chiffres, fais une capture d'écran du
+      QR code et envoie-la ici dans les 10 minutes. Ensuite, plus besoin de l'ENT.</p>
+    {% for c in children %}
+    <form class="qr-form" data-id="{{ c.id }}" style="border:1px solid var(--line);border-radius:10px;margin:1rem 0 0;padding:.6rem .9rem .9rem">
+      <div><b>{{ c.first_name }}</b> · <span class="qr-state">{% if c.qrcode %}connecté par QR code ✓{% else %}pas encore connecté par QR code{% endif %}</span></div>
+      <label>Capture d'écran ou photo du QR code</label>
+      <input type="file" name="image" accept="image/*" required>
+      <label>Code à 4 chiffres choisi dans Pronote</label>
+      <input name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required style="max-width:8rem">
+      <div class="row">
+        <button class="primary" type="submit">Connecter {{ c.first_name }}</button>
+        {% if c.qrcode %}<button type="button" class="qr-forget">Oublier cette connexion</button>{% endif %}
+      </div>
+      <p class="help qr-status" role="status"></p>
+    </form>
+    {% endfor %}
+  </div>
+
   <form class="card" id="form" autocomplete="off">
     <label for="token">Jeton Claude (abonnement)</label>
     <input id="token" name="claude_token" type="password" placeholder="{{ claude.claude_token and 'enregistré ' ~ claude.claude_token or 'sk-ant-oat01-…' }}">
@@ -66,6 +88,29 @@
     <button type="button" id="change-server">Changer l'adresse du serveur</button>
   </div>
 </main>
+<script>
+for (const f of document.querySelectorAll(".qr-form")) {
+  const status = f.querySelector(".qr-status");
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    status.style.color = ""; status.textContent = "Connexion à Pronote…";
+    try {
+      const res = await fetch(`/api/children/${f.dataset.id}/qrcode`, { method: "POST", body: new FormData(f) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Erreur ${res.status}`);
+      f.querySelector(".qr-state").textContent = "connecté par QR code ✓";
+      status.textContent = "Connecté ✓ Récupération Pronote relancée." + (data.children && data.children.length ? ` (${data.children.join(", ")})` : "");
+      f.reset();
+    } catch (err) { status.style.color = "var(--bad)"; status.textContent = err.message; }
+  });
+  const forget = f.querySelector(".qr-forget");
+  if (forget) forget.addEventListener("click", async () => {
+    await fetch(`/api/children/${f.dataset.id}/qrcode`, { method: "DELETE" });
+    f.querySelector(".qr-state").textContent = "pas encore connecté par QR code";
+    forget.remove();
+  });
+}
+</script>
 <script>
 const childrenForm = document.getElementById("children-form"), childrenStatus = document.getElementById("children-status");
 childrenForm.addEventListener("submit", async (e) => {

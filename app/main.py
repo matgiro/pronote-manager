@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import logging
 import os
 import threading
@@ -17,10 +18,11 @@ import markdown as md
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import children as children_mod, claude, fetcher
+from . import children as children_mod, claude, fetcher, qrlogin
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown
 from .revision import RevisionService, _fr_date
@@ -55,6 +57,9 @@ class Service:
         self.store = Store(settings.data_dir)
         self.children = children_mod.ChildrenStore(settings.data_dir)
         self.children.apply(settings)  # prénoms, noms, ENT réglés dans ⚙ Réglages
+        self.tokens = qrlogin.TokenStore(settings.data_dir)  # connexions par QR code
+        if client_factory is fetcher.make_client:
+            client_factory = functools.partial(fetcher.make_client, tokens=self.tokens)
         self.client_factory = client_factory
         send = lambda title, text: notify(title, text, settings.notifications)
         self.revision = {
@@ -83,7 +88,10 @@ class Service:
                 log.info("Données mises à jour pour %s", child.id)
             except Exception as exc:
                 log.exception("Échec de récupération pour %s", child.id)
-                self.store.set_error(child.id, f"{type(exc).__name__}: {exc}")
+                message = f"{type(exc).__name__}: {exc}"
+                if type(exc).__name__ == "ENTLoginError":
+                    message += " → essaie la connexion par QR code dans ⚙ Réglages"
+                self.store.set_error(child.id, message)
                 continue
             if rev:
                 # Notifications, résumés et questions : peut prendre plusieurs minutes
@@ -259,7 +267,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     def settings_page(request: Request):
         return TEMPLATES.TemplateResponse(request, "settings.html", {
             "claude": service.claude.public(),
-            "children": children_mod.public(settings),
+            "children": [dict(c, qrcode=service.tokens.status(c["id"])) for c in children_mod.public(settings)],
             "ents": children_mod.ent_choices(),
         })
 
@@ -275,6 +283,31 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             raise HTTPException(400, str(exc)) from None
         service.refresh_in_background()  # nouvelle connexion avec les nouveaux réglages
         return result
+
+    @app.post("/api/children/{child_id}/qrcode")
+    async def qrcode_connect(child_id: str, request: Request):
+        """Première connexion par QR code : image (capture ou photo) ou texte du QR code + code à 4 chiffres."""
+        child = next((c for c in settings.children if c.id == child_id), None)
+        if child is None:
+            raise HTTPException(404, "Enfant inconnu")
+        form = await request.form()
+        try:
+            upload = form.get("image")
+            if upload is not None and hasattr(upload, "read"):
+                qr = qrlogin.decode_image(await upload.read())
+            else:
+                qr = qrlogin.parse(form.get("qr_text") or "")
+            client = await run_in_threadpool(qrlogin.register, child, qr, form.get("pin") or "", service.tokens)
+        except qrlogin.QRCodeError as exc:
+            raise HTTPException(400, str(exc)) from None
+        names = [getattr(c, "name", "") for c in (getattr(client, "children", None) or [])]
+        service.refresh_in_background()
+        return {"ok": True, "children": names}
+
+    @app.delete("/api/children/{child_id}/qrcode")
+    def qrcode_forget(child_id: str):
+        service.tokens.forget(child_id)
+        return {"ok": True}
 
     @app.get("/api/settings")
     def get_settings():

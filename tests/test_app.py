@@ -182,3 +182,74 @@ def test_children_settings(settings):
     kids = [NS(name="DURAND Lucas"), NS(name="DURAND Léa")]
     assert pick_child(kids, "lea", "Durand").name == "DURAND Léa"
     assert pick_child(kids, "Paul", "Durand") is None
+
+
+def test_qrcode_login(settings, tmp_path, monkeypatch):
+    import io
+    import json
+
+    import pronotepy
+    from PIL import Image
+
+    from app import qrlogin
+
+    calls = []
+
+    class FakeParent:
+        def __init__(self, url, user, password, uuid):
+            self.pronote_url, self.username, self.password, self.uuid = url, user, password, uuid
+            self.client_identifier, self.logged_in, self.children = "cid", True, []
+
+        def export_credentials(self):
+            return {"pronote_url": self.pronote_url, "username": self.username, "password": self.password,
+                    "client_identifier": self.client_identifier, "uuid": self.uuid}
+
+        @classmethod
+        def qrcode_login(cls, qr, pin, uuid, device_name=None):
+            calls.append(("qr", pin, uuid))
+            if pin != "1234":
+                raise pronotepy.QRCodeDecryptError("bad pin")
+            return cls(qr["url"], "parent", "jeton-1", uuid)
+
+        @classmethod
+        def token_login(cls, pronote_url, username, password, uuid, client_identifier=None, device_name=None):
+            calls.append(("token", password, uuid))
+            n = int(password.split("-")[1]) + 1
+            return cls(pronote_url, username, f"jeton-{n}", uuid)
+
+    monkeypatch.setattr(pronotepy, "ParentClient", FakeParent)
+    store = qrlogin.TokenStore(tmp_path)
+    child = settings.children[0]
+    qr = {"login": "aa", "jeton": "bb", "url": "https://0380092u.index-education.net/pronote/mobile.parent.html"}
+
+    with pytest.raises(qrlogin.QRCodeError):
+        qrlogin.register(child, qr, "0000", store)
+    qrlogin.register(child, qr, "1234", store)
+    uuid = store.get(child.id)["uuid"]
+    # Le jeton change à chaque connexion et l'identifiant d'appareil reste le même
+    assert fetcher.make_client(child, tokens=store).password == "jeton-2"
+    assert fetcher.make_client(child, tokens=store).password == "jeton-3"
+    assert store.get(child.id)["password"] == "jeton-3" and store.get(child.id)["uuid"] == uuid
+    assert oct((tmp_path / "pronote-tokens.json").stat().st_mode)[-3:] == "600"
+
+    # Lecture du QR code dans une image
+    import zxingcpp
+    view = memoryview(zxingcpp.write_barcode(zxingcpp.BarcodeFormat.QRCode, json.dumps(qr), width=400, height=400))
+    buf = io.BytesIO()
+    Image.frombytes("L", (view.shape[1], view.shape[0]), view.tobytes()).save(buf, "PNG")
+    assert qrlogin.decode_image(buf.getvalue())["url"] == qr["url"]
+    with pytest.raises(qrlogin.QRCodeError):
+        qrlogin.decode_image(b"pas une image")
+    with pytest.raises(qrlogin.QRCodeError):
+        qrlogin.parse("bonjour")
+
+    # API
+    app = create_app(settings, start_scheduler=False)
+    with TestClient(app) as client:
+        assert "Connexion Pronote par QR code" in client.get("/settings").text
+        res = client.post("/api/children/college/qrcode", data={"qr_text": json.dumps(qr), "pin": "12"})
+        assert res.status_code == 400 and "4 chiffres" in res.json()["detail"]
+        res = client.post("/api/children/college/qrcode", data={"qr_text": json.dumps(qr), "pin": "1234"})
+        assert res.status_code == 200, res.text
+        assert "connecté par QR code ✓" in client.get("/settings").text
+        assert client.delete("/api/children/college/qrcode").status_code == 200
