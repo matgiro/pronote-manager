@@ -34,7 +34,25 @@ def make_client(child: Child) -> pronotepy.ParentClient:
         raise RuntimeError("Connexion Pronote refusée")
     if child.child_name:
         client.set_child(child.child_name)
+    elif child.last_name and len(getattr(client, "children", []) or []) > 1:
+        match = pick_child(client.children, child.first_name, child.last_name)
+        if match is None:
+            names = ", ".join(c.name for c in client.children)
+            raise RuntimeError(f"{child.first_name} {child.last_name} introuvable dans ce compte Pronote ({names})")
+        client.set_child(match)
     return client
+
+
+def pick_child(candidates: list, first_name: str, last_name: str):
+    """Enfant du compte parent dont le nom Pronote (« NOM Prénom ») contient le nom et le prénom."""
+    def norm(text: str) -> str:
+        import unicodedata
+        text = unicodedata.normalize("NFD", text or "")
+        return "".join(ch for ch in text if unicodedata.category(ch) != "Mn").lower()
+
+    wanted = [w for w in norm(f"{last_name} {first_name}").split() if w]
+    found = [c for c in candidates if all(w in norm(getattr(c, "name", "")).split() for w in wanted)]
+    return found[0] if len(found) == 1 else None
 
 
 def _subject(obj: Any) -> str:

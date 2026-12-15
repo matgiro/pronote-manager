@@ -16,13 +16,22 @@ if [ "$1" = "True" ] || [ ! -x "$R/venv/bin/uvicorn" ]; then
   touch "$R/app/.installe"
 fi
 
-if ! command -v node >/dev/null 2>&1; then
-  echo "Installation de Node.js (pour Claude Code)"
-  apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs npm ca-certificates >/dev/null
-fi
-if [ ! -x "$R/npm/bin/claude" ]; then
-  echo "Installation de Claude Code (une seule fois)"
-  npm install -g --silent --prefix "$R/npm" @anthropic-ai/claude-code
+# Node.js et Claude Code (pour les résumés) s'installent en arrière-plan : la première fois,
+# ça peut prendre 5 à 10 minutes, mais l'appli est utilisable tout de suite.
+install_claude() {
+  if ! command -v node >/dev/null 2>&1; then
+    echo "Installation de Node.js en arrière-plan (5 à 10 min la première fois)"
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nodejs npm ca-certificates >/dev/null 2>&1
+  fi
+  if [ ! -x "$R/npm/bin/claude" ]; then
+    echo "Installation de Claude Code en arrière-plan"
+    npm install -g --silent --prefix "$R/npm" @anthropic-ai/claude-code
+  fi
+  echo "Claude Code prêt : colle ton jeton dans http://<IP-du-CasaOS>:8085/settings puis Tester"
+}
+if ! command -v node >/dev/null 2>&1 || [ ! -x "$R/npm/bin/claude" ]; then
+  install_claude &
 fi
 
 mkdir -p "$R/data/claude-home"

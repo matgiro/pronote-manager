@@ -20,6 +20,8 @@ class Child:
     pronote_url: str
     ent: str | None = "ent_auvergnerhonealpe"
     child_name: str | None = None  # nom de l'enfant tel qu'affiché dans Pronote
+    first_name: str = ""  # prénom (réglable dans ⚙ Réglages)
+    last_name: str = ""   # nom de famille : sert à choisir l'enfant si le compte parent en a plusieurs
     credentials_prefix: str = "PRONOTE"
     revision: bool = False  # interros, cours PDF résumés et questions de révision
 
@@ -88,7 +90,9 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
     children = [
         Child(
             id=str(c["id"]),
-            display_name=c.get("display_name") or str(c["id"]),
+            display_name=c.get("display_name") or c.get("first_name") or str(c["id"]),
+            first_name=str(c.get("first_name") or ""),
+            last_name=str(c.get("last_name") or ""),
             pronote_url=c["pronote_url"],
             ent=c.get("ent", "ent_auvergnerhonealpe") or None,
             child_name=c.get("child_name") or None,

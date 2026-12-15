@@ -8,7 +8,8 @@ discussions_days: 30     # discussions (messagerie) des N derniers jours, résum
 
 children:
   - id: lycee
-    display_name: "Prénom de la fille"
+    first_name: "Prénom de la fille"   # prénom, nom et ENT se règlent aussi dans ⚙ Réglages
+    last_name: ""
     # Adresse de l'espace parents Pronote du lycée Ferdinand Buisson :
     # dans l'ENT, ouvrir Pronote, puis copier l'adresse jusqu'à parent.html
     pronote_url: "https://XXXXXXXX.index-education.net/pronote/parent.html"
@@ -17,7 +18,8 @@ children:
     credentials: PRONOTE   # lit PRONOTE_USERNAME / PRONOTE_PASSWORD dans .env
 
   - id: college
-    display_name: "Lucas"
+    first_name: "Lucas"
+    last_name: ""
     # Espace parents Pronote du collège Le Plan Menu
     pronote_url: "https://YYYYYYYY.index-education.net/pronote/parent.html"
     ent: ent_auvergnerhonealpe
