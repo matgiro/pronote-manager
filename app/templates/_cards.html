@@ -1,0 +1,43 @@
+{# Les trois fiches d'un enfant : messages du jour, interros, lendemain. Variable : c #}
+{% if c.error %}<div class="error">Dernière récupération en erreur : {{ c.error.message }}</div>{% endif %}
+{% if c.missing %}
+  {% if not c.error %}<p class="pending">Récupération en cours…</p>{% endif %}
+{% else %}
+<div class="fiche">
+  <h3>✉ Messages du jour {% if c.today_messages %}<span class="badge">{{ c.today_messages | length }}</span>{% endif %}</h3>
+  {% set d = c.daily %}
+  {% if not c.today_messages %}
+    <p class="empty">Aucun message reçu aujourd'hui.</p>
+  {% else %}
+    {% if d.status == "pending" %}<p class="pending" data-pending>Claude résume les messages…</p>
+    {% elif d.text and full %}<div class="summary">{{ d.text | md }}</div>
+    {% elif d.text %}<div class="summary">{{ (d.text | section("En bref") or d.text) | md }}
+      {% set todo = d.text | section("À faire") %}{% if todo and "rien à faire" not in todo | lower %}<h4>À faire</h4>{{ todo | md }}{% endif %}</div>
+    {% elif d.status == "error" %}<p class="error">Résumé impossible : {{ d.error }}</p>{% endif %}
+    {% if not full %}
+    <ul class="list">
+      {% for m in c.today_messages[:4] %}<li><span class="subj">{{ m.title }}</span> <span class="date">· {{ m.author }} · {{ m.date[11:16].replace(":", "h") }}</span></li>{% endfor %}
+    </ul>
+    <a class="more" href="/enfant/{{ c.id }}#messages">Détail des messages →</a>
+    {% endif %}
+  {% endif %}
+</div>
+
+<div class="fiche">
+  <h3>📝 Interros à venir</h3>
+  {% if c.tests %}
+  <ul class="list">
+    {% for t in c.tests %}<li class="row-b"><span class="subj">{{ t.subject }}</span><span class="{{ 'soon' if t.soon else 'date' }}">{{ t.when }}</span></li>{% endfor %}
+  </ul>
+  {% else %}<p class="empty">Aucune interro repérée.</p>{% endif %}
+</div>
+
+<div class="fiche">
+  {% set n = c.next_day %}
+  <h3>🕗 {{ n.label | capitalize }}</h3>
+  {% if n.start %}
+    <p class="hours"><b>{{ n.start }}</b> → <b>{{ n.end }}</b> <span class="date">· {{ n.count }} cours</span></p>
+  {% else %}<p class="empty">Pas de cours.</p>{% endif %}
+  {% for x in n.changes %}<p class="canceled">⚠ {{ x.time }} {{ x.subject }} : {{ x.status }}</p>{% endfor %}
+</div>
+{% endif %}

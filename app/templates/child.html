@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pronote — {{ c.name }}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% set back = "/enfant/" ~ c.id %}{% include "_top.html" %}
+<main class="one">
+  <section class="card">
+    <h2>{{ c.name }}{% if c.fetched_at %}<span class="date">récupéré à {{ c.fetched_at[11:16].replace(":", "h") }}</span>{% endif %}</h2>
+    {% set full = true %}{% include "_cards.html" %}
+    {% if c.revision %}<p><a href="/revision/{{ c.id }}">Cours, résumés et questions de révision →</a></p>{% endif %}
+  </section>
+
+  {% if not c.missing %}
+  <section class="card" id="messages">
+    <h2>Messages du jour</h2>
+    {% if c.today_messages %}
+      {% set open_all = c.today_messages | length <= 3 %}
+      {% for m in c.today_messages %}{% include "_message.html" %}{% endfor %}
+    {% else %}<p class="empty">Aucun message reçu aujourd'hui.</p>{% endif %}
+    {% if not c.informations_ok %}<p class="help">Les informations de l'établissement n'ont pas pu être lues à la dernière récupération.</p>{% endif %}
+
+    <h3>Jours précédents</h3>
+    {% if c.recent_messages %}
+      {% set open_all = false %}
+      {% for m in c.recent_messages %}{% include "_message.html" %}{% endfor %}
+    {% else %}<p class="empty">Rien d'autre ces derniers jours.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Devoirs</h2>
+    {% if c.homework %}
+    <ul class="list">
+      {% for h in c.homework %}
+      <li class="{{ 'done' if h.done }}"><div class="row-b"><span class="subj">{{ h.subject }}</span><span class="date">pour le {{ h.date[8:10] }}/{{ h.date[5:7] }}</span></div>
+        <div>{{ h.description }}</div></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">Aucun devoir dans les prochains jours.</p>{% endif %}
+
+    <h3>Notes récentes</h3>
+    {% if c.grades %}
+    <ul class="list">
+      {% for g in c.grades %}{% set v = g.value_20 %}
+      <li class="row-b">
+        <span><span class="subj">{{ g.subject }}</span> <span class="date">{{ g.date[8:10] }}/{{ g.date[5:7] }}</span>
+          {% if g.comment %}<br><span class="date">{{ g.comment }}</span>{% endif %}</span>
+        <span><span class="grade {{ 'g-good' if v is not none and v >= 14 else 'g-mid' if v is not none and v >= 10 else 'g-low' if v is not none else '' }}">{{ g.grade }}/{{ g.out_of }}</span>
+          {% if g.class_average %}<br><span class="date">classe {{ g.class_average }}</span>{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">Pas de nouvelle note.</p>{% endif %}
+
+    <h3>Emploi du temps</h3>
+    {% for d in days %}
+      {% set lessons = c.lessons | selectattr("day", "equalto", d.iso) | list %}
+      <details class="disc" {{ "open" if loop.index == 2 }}>
+        <summary><span>{{ d.label }}</span><span class="date">{{ lessons | rejectattr("canceled") | list | length }} cours</span></summary>
+        {% if lessons %}<ul class="list">
+          {% for l in lessons %}<li class="row-b {{ 'canceled' if l.canceled }}"><span>{{ l.start[11:16] }}–{{ l.end[11:16] }} <span class="subj">{{ l.subject }}</span>{% if l.status %} · {{ l.status }}{% endif %}</span><span class="date">{{ l.room or "" }}</span></li>{% endfor %}
+        </ul>{% else %}<p class="empty">Pas de cours.</p>{% endif %}
+      </details>
+    {% endfor %}
+  </section>
+  {% endif %}
+</main>
+{% include "_poll.html" %}
+</body>
+</html>

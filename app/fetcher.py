@@ -87,6 +87,8 @@ def fetch_child(
     client = client_factory(child)
 
     # Devoirs : d'aujourd'hui à today + homework_days
+    raw_homework = list(client.homework(today, today + dt.timedelta(days=max(settings.homework_days, settings.tests_days))))
+    homework_end = (today + dt.timedelta(days=settings.homework_days)).isoformat()
     homework = [
         {
             "date": hw.date.isoformat(),
@@ -94,7 +96,8 @@ def fetch_child(
             "description": (hw.description or "").strip(),
             "done": bool(hw.done),
         }
-        for hw in client.homework(today, today + dt.timedelta(days=settings.homework_days))
+        for hw in raw_homework
+        if hw.date.isoformat() <= homework_end
     ]
     homework.sort(key=lambda h: (h["date"], h["subject"]))
 
@@ -151,15 +154,21 @@ def fetch_child(
         log.warning("Messagerie indisponible pour %s : %s", child.id, exc)
         discussions, unread = None, None
 
-    extra: dict[str, Any] = {}
-    if child.revision:
-        from . import revision
+    try:
+        informations = fetch_informations(client, today, settings.informations_days, settings.informations_max)
+    except Exception as exc:
+        log.warning("Informations Pronote indisponibles pour %s : %s", child.id, exc)
+        informations = None
 
-        try:
-            extra["tests"] = revision.find_tests(client, today, settings.tests_days)
-        except Exception as exc:
-            log.warning("Interros non récupérées pour %s : %s", child.id, exc)
-            extra["tests"] = []
+    from . import revision
+
+    extra: dict[str, Any] = {}
+    try:  # interros à venir, pour chaque enfant
+        extra["tests"] = revision.find_tests(client, today, settings.tests_days, homework=raw_homework)
+    except Exception as exc:
+        log.warning("Interros non récupérées pour %s : %s", child.id, exc)
+        extra["tests"] = []
+    if child.revision:
         if course_library is not None:
             try:
                 extra["new_courses"] = revision.harvest_courses(
@@ -177,7 +186,44 @@ def fetch_child(
         "lessons": lessons,
         "unread_messages": unread,
         "discussions": discussions,
+        "informations": informations,
     }
+
+
+def fetch_informations(client: Any, today: dt.date, days: int, max_items: int) -> list[dict]:
+    """Informations reçues (onglet « Informations & sondages ») depuis `days` jours.
+    Lire le contenu ne les marque pas comme lues dans Pronote."""
+    since = dt.datetime.combine(today - dt.timedelta(days=days), dt.time())
+    items = []
+    for info in client.information_and_surveys():
+        when = info.start_date or info.creation_date
+        if when is None or _naive(when) < since:
+            continue
+        items.append((_naive(when), info))
+    items.sort(key=lambda pair: pair[0], reverse=True)
+    result = []
+    for when, info in items[:max_items]:
+        try:
+            content = _clean_text(info.content)[:MAX_MESSAGE_CHARS]
+        except Exception as exc:
+            log.debug("Contenu de l'information %s illisible : %s", info.id, exc)
+            content = ""
+        try:
+            attachments = [{"name": a.name, "url": a.url} for a in info.attachments]
+        except Exception:
+            attachments = []
+        result.append({
+            "id": str(info.id),
+            "title": (info.title or "").strip() or "(sans titre)",
+            "author": info.author or "",
+            "category": info.category or "",
+            "date": when.isoformat(timespec="minutes"),
+            "read": bool(info.read),
+            "survey": bool(info.survey),
+            "content": content,
+            "attachments": attachments,
+        })
+    return result
 
 
 def fetch_discussions(client: Any, today: dt.date, days: int, max_checked: int) -> list[dict]:

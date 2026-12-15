@@ -64,6 +64,8 @@ class Settings:
     grades_days: int = 14
     discussions_days: int = 30   # discussions dont le dernier message a moins de N jours
     discussions_max: int = 40    # nombre maximal de discussions examinées à chaque mise à jour
+    informations_days: int = 14  # informations reçues depuis N jours
+    informations_max: int = 40
     auto_summary: bool = True     # résumer les discussions avec Claude après chaque mise à jour
     data_dir: Path = Path("data")
     notifications: Notifications = field(default_factory=Notifications)
@@ -129,6 +131,8 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         grades_days=int(raw.get("grades_days", 14)),
         discussions_days=int(raw.get("discussions_days", 30)),
         discussions_max=int(raw.get("discussions_max", 40)),
+        informations_days=int(raw.get("informations_days", 14)),
+        informations_max=int(raw.get("informations_max", 40)),
         auto_summary=bool(raw.get("auto_summary", True)),
         data_dir=Path(os.environ.get("PRONOTE_DATA_DIR") or raw.get("data_dir", "data")),
         notifications=notifications,

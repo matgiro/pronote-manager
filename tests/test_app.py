@@ -92,7 +92,8 @@ def test_discussions_summary(settings):
     service.ask = fake_ask
     with TestClient(app) as client:
         service.refresh(background=False)  # récupère puis résume
-        assert len(calls) == 2  # un résumé par enfant
+        calls[:] = [c for c in calls if "Discussions Pronote" in c]  # sans les résumés du jour
+        assert len(calls) == 2  # un résumé des discussions par enfant
         assert "Prévoir 5 € et un pique-nique" in calls[0] and "Moi :" in calls[0]
         service.summarize_discussions()
         assert len(calls) == 2  # rien de nouveau : cache
@@ -253,3 +254,36 @@ def test_qrcode_login(settings, tmp_path, monkeypatch):
         assert res.status_code == 200, res.text
         assert "connecté par QR code ✓" in client.get("/settings").text
         assert client.delete("/api/children/college/qrcode").status_code == 200
+
+
+def test_daily_dashboard(settings):
+    prompts = []
+
+    def fake_ask(prompt, cfg, system=""):
+        prompts.append(prompt)
+        return "## En bref\nConseil de classe jeudi à 17h.\n## À faire\n- Prévoir 5 € pour la sortie.\n## Message par message\n- « Conseil de classe » : jeudi."
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    service = app.state.service
+    service.ask = fake_ask
+    with TestClient(app) as client:
+        service.refresh(background=False)
+        day_prompts = [p for p in prompts if "reçus aujourd'hui" in p]
+        assert len(day_prompts) == 2
+        assert "conseil de classe aura lieu jeudi" in day_prompts[0] and "Prévoir 5 €" in day_prompts[0]
+        assert "Photo de classe" not in day_prompts[0] and "Merci, c'est noté" not in day_prompts[0]
+
+        home = client.get("/").text
+        assert 'href="/enfant/lycee"' in home and 'href="/enfant/college"' in home  # bascule
+        assert "Conseil de classe jeudi à 17h." in home and "Prévoir 5 € pour la sortie." in home
+        assert "<b>08h00</b> → <b>10h00</b>" in home and "Prof. absent" in home
+        assert "Physique" in home  # interro repérée dans l'emploi du temps, pour les deux enfants
+        assert home.count("Interros à venir") == 2
+
+        page = client.get("/enfant/college").text
+        assert 'class="on"' in page and "Le conseil de classe aura lieu jeudi à 17h." in page
+        assert "circulaire.pdf" in page and "Photo de classe" in page and "Rentrée" not in page
+        assert "Message par message" in page
+        assert client.get("/enfant/inconnu").status_code == 404
+
+        assert "Messages du jour (2)" in client.get("/summary").text
