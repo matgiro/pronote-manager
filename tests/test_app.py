@@ -151,3 +151,34 @@ def test_cli_call(tmp_path, monkeypatch):
     monkeypatch.setattr(claude, "CLAUDE_BIN", str(tmp_path / "absent"))
     with pytest.raises(claude.ClaudeError, match="introuvable"):
         claude.ask("x", {"token": "", "api_key": "", "model": "sonnet"})
+
+
+def test_children_settings(settings):
+    from app.fetcher import pick_child
+    from types import SimpleNamespace as NS
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    with TestClient(app) as client:
+        page = client.get("/settings").text
+        assert "Auvergne-Rhône-Alpes (ENT AURA)" in page and 'data-id="college"' in page
+        body = [{"id": "college", "first_name": "Lucas", "last_name": "Durand", "ent": "ent_auvergnerhonealpe",
+                 "pronote_url": "https://0380000X.index-education.net/pronote/parent.html"}]
+        res = client.post("/api/children", json=body)
+        assert res.status_code == 200
+        college = next(c for c in res.json() if c["id"] == "college")
+        assert college["first_name"] == "Lucas" and college["last_name"] == "Durand"
+        assert settings.children[1].display_name == "Lucas"
+        assert client.post("/api/children", json=[{"id": "college", "first_name": ""}]).status_code == 400
+        assert client.post("/api/children", json=[{"id": "x", "first_name": "A"}]).status_code == 400
+        assert client.post("/api/children", json=[{**body[0], "ent": "inconnu"}]).status_code == 400
+
+    # Les réglages enregistrés sont repris au redémarrage
+    fresh = Settings(children=[Child(id="lycee", display_name="Fils", pronote_url="https://x"),
+                               Child(id="college", display_name="Fille", pronote_url="https://y")],
+                     data_dir=settings.data_dir)
+    create_app(fresh, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    assert fresh.children[1].display_name == "Lucas" and fresh.children[1].pronote_url.startswith("https://0380000X")
+
+    kids = [NS(name="DURAND Lucas"), NS(name="DURAND Léa")]
+    assert pick_child(kids, "lea", "Durand").name == "DURAND Léa"
+    assert pick_child(kids, "Paul", "Durand") is None

@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import claude, fetcher
+from . import children as children_mod, claude, fetcher
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown
 from .revision import RevisionService, _fr_date
@@ -53,6 +53,8 @@ class Service:
         self.settings = settings
         self.tz = ZoneInfo(settings.timezone)
         self.store = Store(settings.data_dir)
+        self.children = children_mod.ChildrenStore(settings.data_dir)
+        self.children.apply(settings)  # prénoms, noms, ENT réglés dans ⚙ Réglages
         self.client_factory = client_factory
         send = lambda title, text: notify(title, text, settings.notifications)
         self.revision = {
@@ -255,7 +257,24 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request):
-        return TEMPLATES.TemplateResponse(request, "settings.html", {"claude": service.claude.public()})
+        return TEMPLATES.TemplateResponse(request, "settings.html", {
+            "claude": service.claude.public(),
+            "children": children_mod.public(settings),
+            "ents": children_mod.ent_choices(),
+        })
+
+    @app.get("/api/children")
+    def get_children():
+        return children_mod.public(settings)
+
+    @app.post("/api/children")
+    def save_children(body: list[dict] = Body(...)):
+        try:
+            result = service.children.save(settings, body)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        service.refresh_in_background()  # nouvelle connexion avec les nouveaux réglages
+        return result
 
     @app.get("/api/settings")
     def get_settings():
