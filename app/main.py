@@ -293,6 +293,15 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "days": _week_days(today),
         })
 
+    @app.get("/pj/{child_id}/{info_id}/{name}")
+    def attachment(child_id: str, info_id: str, name: str):
+        """Pièce jointe d'une information, gardée sur le serveur."""
+        root = (settings.data_dir / "pieces-jointes").resolve()
+        path = (root / child_id / info_id / name).resolve()
+        if root not in path.parents or not path.is_file():
+            raise HTTPException(404, "Pièce jointe introuvable")
+        return FileResponse(path, filename=name, content_disposition_type="inline")
+
     @app.get("/api/daily/status")
     def daily_status():
         snap = service.store.snapshot()

@@ -285,5 +285,44 @@ def test_daily_dashboard(settings):
         assert "circulaire.pdf" in page and "Photo de classe" in page and "Rentrée" not in page
         assert "Message par message" in page
         assert client.get("/enfant/inconnu").status_code == 404
+        pj = settings.data_dir / "pieces-jointes" / "college" / "i1"
+        pj.mkdir(parents=True)
+        (pj / "a.pdf").write_bytes(b"%PDF")
+        assert client.get("/pj/college/i1/a.pdf").content == b"%PDF"
+        assert client.get("/pj/college/..%2F..%2Fsnapshot.json/x").status_code == 404
 
         assert "Messages du jour (2)" in client.get("/summary").text
+
+
+def test_information_content_from_list(tmp_path):
+    from types import SimpleNamespace as NS
+
+    raw = {"N": "42", "listeQuestions": {"V": [{"texte": {"V": "<div>Bonjour,</div><div>Vous trouverez le&nbsp;<b>compte rendu</b>.</div>"},
+                                                "listePiecesJointes": {"V": [{"L": "CR conseil.pdf", "N": "7", "G": 1}]}}]}}
+
+    class Resp:
+        status_code = 200
+        def raise_for_status(self): pass
+        def iter_content(self, n): yield b"%PDF-1.4 test"
+
+    class Info:  # contenu de détail illisible, comme chez Matthieu
+        id, title, author, read, survey, category = "42", "Compte rendu", "M. L", False, False, "Divers"
+        start_date = creation_date = dt.datetime.combine(dt.date.today(), dt.time(9))
+        @property
+        def content(self): raise KeyError("detailsActualite")
+        @property
+        def attachments(self): raise KeyError("detailsActualite")
+
+    class Client:
+        communication = NS(root_site="https://x", encryption=NS(aes_encrypt=lambda b: b"\x01"),
+                           session=NS(get=lambda url, **kw: Resp()))
+        attributes = {"h": "1"}
+        def information_and_surveys(self): return [Info()]
+        def post(self, name, *a, **k):
+            assert name == "PageActualites"
+            return {"dataSec": {"data": {"listeModesAff": [{"listeActualites": {"V": [raw]}}]}}}
+
+    [info] = fetcher.fetch_informations(Client(), dt.date.today(), 14, 40, files_dir=tmp_path / "pj")
+    assert info["content"] == "Bonjour,\nVous trouverez le compte rendu."
+    assert info["attachments"][0]["name"] == "CR conseil.pdf" and info["attachments"][0]["local"] == "42/CR conseil.pdf"
+    assert (tmp_path / "pj" / "42" / "CR conseil.pdf").read_bytes().startswith(b"%PDF")

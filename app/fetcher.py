@@ -155,7 +155,8 @@ def fetch_child(
         discussions, unread = None, None
 
     try:
-        informations = fetch_informations(client, today, settings.informations_days, settings.informations_max)
+        informations = fetch_informations(client, today, settings.informations_days, settings.informations_max,
+                                          files_dir=settings.data_dir / "pieces-jointes" / child.id)
     except Exception as exc:
         log.warning("Informations Pronote indisponibles pour %s : %s", child.id, exc)
         informations = None
@@ -190,7 +191,8 @@ def fetch_child(
     }
 
 
-def fetch_informations(client: Any, today: dt.date, days: int, max_items: int) -> list[dict]:
+def fetch_informations(client: Any, today: dt.date, days: int, max_items: int,
+                       files_dir: Any = None) -> list[dict]:
     """Informations reçues (onglet « Informations & sondages ») depuis `days` jours.
     Lire le contenu ne les marque pas comme lues dans Pronote."""
     since = dt.datetime.combine(today - dt.timedelta(days=days), dt.time())
@@ -201,17 +203,23 @@ def fetch_informations(client: Any, today: dt.date, days: int, max_items: int) -
             continue
         items.append((_naive(when), info))
     items.sort(key=lambda pair: pair[0], reverse=True)
+    # Le texte est souvent déjà dans la liste renvoyée par Pronote : on le lit là d'abord,
+    # la requête de détail de pronotepy échoue sur certains comptes parents.
+    inline = _inline_information_contents(client)
     result = []
     for when, info in items[:max_items]:
-        try:
-            content = _clean_text(info.content)[:MAX_MESSAGE_CHARS]
-        except Exception as exc:
-            log.debug("Contenu de l'information %s illisible : %s", info.id, exc)
-            content = ""
-        try:
-            attachments = [{"name": a.name, "url": a.url} for a in info.attachments]
-        except Exception:
-            attachments = []
+        content, attachments = inline.get(str(info.id), ("", []))
+        if not content:
+            try:
+                content = info.content
+            except Exception as exc:
+                log.warning("Texte de l'information « %s » illisible : %s: %s", info.title, type(exc).__name__, exc)
+        if not attachments:
+            try:
+                attachments = list(info.attachments)
+            except Exception:
+                attachments = []
+        attachments = [_keep_attachment(client, a, files_dir, str(info.id)) for a in attachments]
         result.append({
             "id": str(info.id),
             "title": (info.title or "").strip() or "(sans titre)",
@@ -220,10 +228,79 @@ def fetch_informations(client: Any, today: dt.date, days: int, max_items: int) -
             "date": when.isoformat(timespec="minutes"),
             "read": bool(info.read),
             "survey": bool(info.survey),
-            "content": content,
+            "content": _clean_text(html_to_text(content))[:MAX_MESSAGE_CHARS],
             "attachments": attachments,
         })
     return result
+
+
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+
+def _keep_attachment(client: Any, att: Any, files_dir: Any, info_id: str) -> dict:
+    """Les liens Pronote des pièces jointes expirent avec la session : on garde une copie."""
+    entry = {"name": att.name, "url": att.url}
+    if files_dir is None or getattr(att, "type", 1) != 1:
+        return entry
+    import re
+    from pathlib import Path
+
+    safe = re.sub(r"[^\w.\- ()]+", "_", att.name).strip(". ") or "fichier"
+    folder = Path(files_dir) / re.sub(r"[^\w-]+", "_", info_id)
+    path = folder / safe
+    try:
+        if not path.exists():
+            response = client.communication.session.get(att.url, stream=True, timeout=60)
+            response.raise_for_status()
+            folder.mkdir(parents=True, exist_ok=True)
+            size = 0
+            with open(path.with_suffix(path.suffix + ".part"), "wb") as handle:
+                for block in response.iter_content(65536):
+                    size += len(block)
+                    if size > MAX_ATTACHMENT_BYTES:
+                        raise ValueError("pièce jointe trop grosse")
+                    handle.write(block)
+            path.with_suffix(path.suffix + ".part").replace(path)
+        entry["local"] = f"{folder.name}/{safe}"
+    except Exception as exc:
+        log.warning("Pièce jointe « %s » non téléchargée : %s", att.name, exc)
+    return entry
+
+
+def _inline_information_contents(client: Any) -> dict[str, tuple[str, list]]:
+    """Texte et pièces jointes de chaque information, lus dans la liste « PageActualites »."""
+    try:
+        resp = client.post("PageActualites", 8, {"modesAffActus": {"_T": 26, "V": "[0..3]"}})
+        modes = resp["dataSec"]["data"]["listeModesAff"]
+    except Exception as exc:
+        log.debug("Liste brute des informations indisponible : %s", exc)
+        return {}
+    out: dict[str, tuple[str, list[dict]]] = {}
+    for mode in modes:
+        for raw in (mode.get("listeActualites") or {}).get("V", []):
+            texts, attachments = [], []
+            for question in (raw.get("listeQuestions") or {}).get("V", []):
+                text = (question.get("texte") or {}).get("V")
+                if text:
+                    texts.append(str(text))
+                for pj in (question.get("listePiecesJointes") or {}).get("V", []):
+                    try:
+                        attachments.append(pronotepy.dataClasses.Attachment(client, pj))
+                    except Exception as exc:
+                        log.debug("Pièce jointe illisible : %s", exc)
+            if "N" in raw and (texts or attachments):
+                out[str(raw["N"])] = ("\n\n".join(texts), attachments)
+    return out
+
+
+def html_to_text(html: str | None) -> str:
+    """HTML de Pronote -> texte, en gardant les retours à la ligne."""
+    import re
+    from html import unescape
+
+    text = re.sub(r"(?i)<br\s*/?>|</(p|div|li|h[1-6]|tr)>", "\n", html or "")
+    text = re.sub(r"(?i)<li[^>]*>", "- ", text)
+    return unescape(re.sub(r"<[^>]+>", "", text)).replace("\xa0", " ")
 
 
 def fetch_discussions(client: Any, today: dt.date, days: int, max_checked: int) -> list[dict]:

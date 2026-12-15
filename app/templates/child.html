@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-{% set back = "/enfant/" ~ c.id %}{% include "_top.html" %}
+{% set back = "/enfant/" ~ c.id %}{% set child_id = c.id %}{% include "_top.html" %}
 <main class="one">
   <section class="card">
     <h2>{{ c.name }}{% if c.fetched_at %}<span class="date">récupéré à {{ c.fetched_at[11:16].replace(":", "h") }}</span>{% endif %}</h2>
