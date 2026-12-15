@@ -1,0 +1,88 @@
+# Pronote — installation CasaOS (même principe que Rameur, sans ligne de commande)
+# 1. CasaOS > Fichiers : dossier /DATA/AppData/pronote-manager, dépose-y pronote-manager.zip
+#    (sans le décompresser) et config.yaml (rempli avec les adresses Pronote).
+# 2. CasaOS > App Store > « + » > Installer une appli personnalisée > Importer > colle ce fichier.
+#    Avant « Installer », remplis PRONOTE_USERNAME et PRONOTE_PASSWORD (identifiants ENT parent)
+#    dans les variables d'environnement. Ils restent sur le CasaOS.
+# 3. Premier démarrage : 2 à 4 minutes (installation des bibliothèques et de Claude Code).
+#    Puis http://<IP-du-CasaOS>:8085/settings > colle ton jeton Claude (claude setup-token) > Tester.
+# Mise à jour : remplace pronote-manager.zip dans le même dossier et redémarre l'appli.
+name: pronote-manager
+services:
+  pronote:
+    image: python:3.12-slim
+    container_name: pronote-manager
+    restart: unless-stopped
+    ports:
+      - "8085:8000"
+    environment:
+      TZ: Europe/Paris
+      PRONOTE_USERNAME: ""
+      PRONOTE_PASSWORD: ""
+      NTFY_URL: ""
+      SMTP_HOST: ""
+      SMTP_PORT: "587"
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      MAIL_TO: ""
+      PRONOTE_CONFIG: /pm/config.yaml
+      PRONOTE_DATA_DIR: /pm/data
+      HOME: /pm/data/claude-home
+      CLAUDE_BIN: /pm/npm/bin/claude
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - type: bind
+        source: /DATA/AppData/pronote-manager
+        target: /pm
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        cd /pm
+        Z=$$(ls -t /pm/pronote-manager*.zip 2>/dev/null | head -n 1)
+        if [ -z "$$Z" ]; then
+          echo "pronote-manager.zip introuvable : dépose-le dans /DATA/AppData/pronote-manager puis redémarre l'appli"
+          exec sleep infinity
+        fi
+        if [ ! -f /pm/config.yaml ]; then
+          echo "config.yaml introuvable : dépose-le dans /DATA/AppData/pronote-manager puis redémarre l'appli"
+          exec sleep infinity
+        fi
+        if [ ! -f /pm/app/.installe ] || [ "$$Z" -nt /pm/app/.installe ]; then
+          echo "Installation de $$Z"
+          rm -rf /pm/app /pm/venv /tmp/pm-zip
+          python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall('/tmp/pm-zip')" "$$Z"
+          cp -r /tmp/pm-zip/pronote-manager /pm/app
+          python -m venv /pm/venv
+          /pm/venv/bin/pip install --no-cache-dir -q -r /pm/app/requirements.txt
+          touch /pm/app/.installe
+        fi
+        if ! command -v node >/dev/null; then
+          echo "Installation de Node.js (pour Claude Code)"
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs npm ca-certificates >/dev/null
+        fi
+        if [ ! -x /pm/npm/bin/claude ]; then
+          echo "Installation de Claude Code (une seule fois)"
+          npm install -g --silent --prefix /pm/npm @anthropic-ai/claude-code
+        fi
+        mkdir -p /pm/data/claude-home
+        echo "Démarrage de Pronote sur le port 8085"
+        cd /pm/app
+        exec /pm/venv/bin/uvicorn app.main:app_factory --factory --host 0.0.0.0 --port 8000
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: pronote
+  port_map: "8085"
+  scheme: http
+  index: /discussions
+  title:
+    fr_FR: Pronote
+    en_US: Pronote
+  category: Utilities
+  description:
+    fr_FR: Messagerie Pronote résumée par Claude, devoirs, notes, emploi du temps et révisions.
+    en_US: Pronote messages summarized by Claude, homework, grades and timetable.
