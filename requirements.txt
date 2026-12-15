@@ -8,3 +8,6 @@ requests==2.32.*
 anthropic==2.21.*
 pypdf==5.*
 markdown==3.*
+python-multipart==0.0.*
+zxing-cpp==3.*
+pillow==12.*

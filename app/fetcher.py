@@ -13,6 +13,7 @@ from typing import Any, Callable
 import pronotepy
 from pronotepy import ent as ent_module
 
+from . import qrlogin
 from .config import Child, Settings
 
 log = logging.getLogger(__name__)
@@ -20,8 +21,11 @@ log = logging.getLogger(__name__)
 ClientFactory = Callable[[Child], Any]
 
 
-def make_client(child: Child) -> pronotepy.ParentClient:
-    """Connexion parent à Pronote, via l'ENT si configuré."""
+def make_client(child: Child, tokens=None) -> pronotepy.ParentClient:
+    """Connexion parent à Pronote : par QR code si c'est réglé, sinon via l'ENT si configuré."""
+    client = qrlogin.token_client(child, tokens) if tokens is not None else None
+    if client is not None:
+        return select_child(client, child)
     ent_fn = None
     if child.ent:
         ent_fn = getattr(ent_module, child.ent, None)
@@ -32,6 +36,11 @@ def make_client(child: Child) -> pronotepy.ParentClient:
     )
     if not client.logged_in:
         raise RuntimeError("Connexion Pronote refusée")
+    return select_child(client, child)
+
+
+def select_child(client, child: Child):
+    """Choisit le bon enfant quand le compte parent en a plusieurs dans l'établissement."""
     if child.child_name:
         client.set_child(child.child_name)
     elif child.last_name and len(getattr(client, "children", []) or []) > 1:
