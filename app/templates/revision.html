@@ -75,6 +75,19 @@
     </details>
     {% else %}<p class="muted">Aucun cours PDF récupéré pour l'instant.</p>{% endfor %}
   </section>
+
+  {% if skipped %}
+  <section>
+    <details>
+      <summary><strong>Pièces jointes non retenues</strong> <span class="muted">— {{ skipped | length }} (liens, images, erreurs)</span></summary>
+      <ul>
+        {% for v in skipped %}
+        <li>{{ v.date | fr_date }} · {{ v.subject }} · {{ v.name }} <span class="muted">— {{ v.status }}</span></li>
+        {% endfor %}
+      </ul>
+    </details>
+  </section>
+  {% endif %}
 </main>
 </body>
 </html>

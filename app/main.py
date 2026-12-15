@@ -476,6 +476,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         return TEMPLATES.TemplateResponse(request, "revision.html", {
             "child": rev.child, "tests": tests, "subjects": sorted(by_subject.items()),
             "pending": len(rev.library.pending()), "busy": rev.lock.locked(),
+            "skipped": sorted((v for v in rev.library.data.get("seen", {}).values() if v.get("status") != "pdf"),
+                              key=lambda v: v.get("date", ""), reverse=True),
         })
 
     @app.get("/revision/{child_id}/pdf/{key}")

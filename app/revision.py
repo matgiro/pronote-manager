@@ -126,6 +126,9 @@ class CourseLibrary:
         self.index_path = self.root / "index.json"
         self._lock = threading.Lock()
         self.data = _read_json(self.index_path, {"files": {}, "weeks_done": []})
+        if self.data.get("version", 1) < 2:
+            # v2 : toutes les pièces jointes, depuis la rentrée -> on reparcourt tout
+            self.data.update({"weeks_done": [], "version": 2})
 
     def save(self) -> None:
         with self._lock:
@@ -145,7 +148,9 @@ class CourseLibrary:
         key = hashlib.sha1(content).hexdigest()[:16]
         if key in self.data["files"]:
             return False
-        safe = re.sub(r"[^\w.\-]+", "_", name, flags=re.UNICODE).strip("_") or "cours.pdf"
+        safe = re.sub(r"[^\w.\-]+", "_", name, flags=re.UNICODE).strip("_") or "cours"
+        if not safe.lower().endswith(".pdf"):
+            safe += ".pdf"
         rel = f"{_slug(subject)}/{date.isoformat()}_{safe}"
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -174,34 +179,117 @@ def _same_subject(a: str, b: str) -> bool:
     return a == b or a.startswith(b) or b.startswith(a)
 
 
-def _is_pdf(att: Any) -> bool:
-    return getattr(att, "type", 1) == 1 and str(getattr(att, "name", "")).lower().endswith(".pdf")
+def _looks_pdf(att: Any) -> bool:
+    """Fichier déposé (quel que soit son nom : « WS2 », « fiche.PDF »…) ou lien vers un .pdf."""
+    if getattr(att, "type", 1) == 1:
+        return True
+    return str(getattr(att, "url", "") or "").lower().split("?")[0].endswith(".pdf")
 
 
-def _week_contents(client: Any, week: int) -> dict[str, Any]:
-    """Contenus du cahier de textes d'une semaine, par id de cours (1 requête)."""
-    from pronotepy.dataClasses import LessonContent
+def _walk_attachments(node: Any):
+    """Toutes les listes de pièces jointes d'un élément du cahier de textes : contenus
+    du cours (il peut y en avoir plusieurs), travail à faire, documents joints…"""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "ListePieceJointe" and isinstance(value, dict):
+                yield from (v for v in value.get("V") or [] if isinstance(v, dict))
+            else:
+                yield from _walk_attachments(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _walk_attachments(value)
 
+
+def _titles(item: dict) -> str:
+    """Titres des contenus du cours, pour le contexte."""
+    titles = []
+    for content in (item.get("listeContenus") or {}).get("V") or []:
+        if isinstance(content, dict) and content.get("L"):
+            titles.append(str(content["L"]))
+    return " — ".join(titles)
+
+
+def _parse_date(value: Any) -> dt.date | None:
+    from pronotepy.dataClasses import Util
+
+    raw = value.get("V") if isinstance(value, dict) else value
+    try:
+        return Util.date_parse(str(raw))
+    except Exception:
+        return None
+
+
+def _week_items(client: Any, week: int) -> list[dict]:
+    """Éléments bruts du cahier de textes d'une semaine (1 requête)."""
     data = {"domaine": {"_T": 8, "V": f"[{week}..{week}]"}}
     response = client.post("PageCahierDeTexte", 89, data)
-    out = {}
-    for item in response["dataSec"]["data"]["ListeCahierDeTextes"]["V"]:
-        contents = item.get("listeContenus", {}).get("V") or []
-        if contents:
-            out[item["cours"]["V"]["N"]] = LessonContent(client, contents[0])
-    return out
+    return response["dataSec"]["data"]["ListeCahierDeTextes"]["V"]
+
+
+def _make_attachment(client: Any, raw: dict) -> Any:
+    from pronotepy.dataClasses import Attachment
+
+    return Attachment(client, raw)
+
+
+def _download(client: Any, att: Any) -> bytes | None:
+    if getattr(att, "type", 1) == 1:
+        return att.data
+    resp = client.communication.session.get(att.url, timeout=60)
+    return resp.content if resp.status_code == 200 else None
 
 
 def harvest_courses(client: Any, library: CourseLibrary, today: dt.date, days: int,
-                    week_contents: Callable[[Any, int], dict] | None = None) -> int:
-    """Télécharge les PDF des cours passés. Les semaines de plus de 15 jours
-    déjà parcourues ne sont pas redemandées. Renvoie le nombre de nouveaux PDF."""
-    week_contents = week_contents or _week_contents
-    start = today - dt.timedelta(days=days)
+                    week_items: Callable[[Any, int], list] | None = None,
+                    make_attachment: Callable[[Any, dict], Any] | None = None,
+                    download: Callable[[Any, Any], bytes | None] | None = None) -> int:
+    """Télécharge tous les PDF envoyés par les profs : pièces jointes du cahier de
+    textes (tous les contenus de cours, travail à faire) et des devoirs, quel que
+    soit le nom du fichier. `days` = 0 : depuis la rentrée. Les semaines de plus de
+    15 jours déjà parcourues ne sont pas redemandées, et une pièce jointe déjà vue
+    n'est pas retéléchargée. Renvoie le nombre de nouveaux PDF."""
+    week_items = week_items or _week_items
+    make_attachment = make_attachment or _make_attachment
+    download = download or _download
+
+    start_of_year = getattr(client, "start_day", None)
+    if isinstance(start_of_year, dt.datetime):
+        start_of_year = start_of_year.date()
+    if not isinstance(start_of_year, dt.date):
+        start_of_year = None
+    start = today - dt.timedelta(days=days) if days else (start_of_year or today - dt.timedelta(days=120))
+    if start_of_year and start < start_of_year:
+        start = start_of_year
+
     added = 0
     done = set(library.data.get("weeks_done", []))
+    seen = library.data.setdefault("seen", {})  # pièce jointe Pronote -> ce qu'on en a fait
     recent_limit = today - dt.timedelta(days=15)
 
+    def take(att: Any, subject: str, date: dt.date, context: str, source: str) -> None:
+        nonlocal added
+        name = str(getattr(att, "name", "") or "")
+        att_id = f"{getattr(att, 'id', '')}|{name}"
+        if seen.get(att_id, {}).get("status") in ("pdf", "pas un PDF", "lien"):
+            return
+        record = {"name": name, "subject": subject, "date": date.isoformat(), "source": source}
+        if not _looks_pdf(att):
+            seen[att_id] = {**record, "status": "lien"}
+            return
+        try:
+            data = download(client, att)
+        except Exception as exc:
+            log.warning("Pièce jointe %s non téléchargée : %s", name, exc)
+            seen[att_id] = {**record, "status": f"erreur : {exc}"[:200]}
+            return
+        if not data or data[:4] != b"%PDF":
+            seen[att_id] = {**record, "status": "pas un PDF"}
+            return
+        seen[att_id] = {**record, "status": "pdf"}
+        added += library.add(subject=subject, date=date, name=name, content=data,
+                             context=context, source=source)
+
+    # Cahier de textes, semaine par semaine
     monday = start - dt.timedelta(days=start.weekday())
     while monday <= today:
         sunday = monday + dt.timedelta(days=6)
@@ -210,42 +298,30 @@ def harvest_courses(client: Any, library: CourseLibrary, today: dt.date, days: i
             monday += dt.timedelta(days=7)
             continue
         try:
-            lessons = {l.id: l for l in client.lessons(monday, sunday)}
-            contents = week_contents(client, client.get_week(monday)) if lessons else {}
+            items = week_items(client, client.get_week(max(monday, start)))
         except Exception as exc:
             log.warning("Cahier de textes indisponible pour la semaine du %s : %s", week_id, exc)
             monday += dt.timedelta(days=7)
             continue
-        for lesson_id, content in contents.items():
-            lesson = lessons.get(lesson_id)
-            if lesson is None:
-                continue
-            context = " — ".join(x for x in (content.title, content.description) if x)
-            for att in content.files:
-                if not _is_pdf(att):
-                    continue
+        for item in items:
+            subject = ((item.get("Matiere") or {}).get("V") or {}).get("L") or "Divers"
+            date = _parse_date(item.get("Date")) or monday
+            context = _titles(item)
+            for raw in _walk_attachments(item):
                 try:
-                    data = att.data
+                    att = make_attachment(client, raw)
                 except Exception as exc:
-                    log.warning("PDF %s non téléchargé : %s", att.name, exc)
+                    log.debug("Pièce jointe illisible : %s", exc)
                     continue
-                if data[:4] != b"%PDF":
-                    continue
-                added += library.add(subject=_subject(lesson), date=lesson.start.date(),
-                                     name=att.name, content=data, context=context)
+                take(att, subject, date, context, "cours")
         done.add(week_id)
         monday += dt.timedelta(days=7)
 
-    # PDF joints aux devoirs (fiches de révision, polycopiés…)
+    # Pièces jointes des devoirs (fiches, polycopiés…), y compris à rendre plus tard
     try:
-        for hw in client.homework(start, today + dt.timedelta(days=21)):
+        for hw in client.homework(start, today + dt.timedelta(days=60)):
             for att in getattr(hw, "files", []) or []:
-                if _is_pdf(att):
-                    data = att.data
-                    if data[:4] == b"%PDF":
-                        added += library.add(subject=_subject(hw), date=hw.date, name=att.name,
-                                             content=data, context=" ".join((hw.description or "").split()),
-                                             source="devoir")
+                take(att, _subject(hw), hw.date, " ".join((hw.description or "").split()), "devoir")
     except Exception as exc:
         log.warning("Pièces jointes des devoirs indisponibles : %s", exc)
 

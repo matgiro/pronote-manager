@@ -29,7 +29,7 @@ children:
 # Préparation des interros (pour les enfants avec revision: true)
 revision:
   tests_days: 21             # interros repérées sur les 21 prochains jours
-  courses_days: 60           # cours PDF récupérés sur les 60 derniers jours
+  courses_days: 0            # PDF des profs récupérés depuis la rentrée (ou sur N jours)
   questions_days_before: 4   # interro blanche préparée 4 jours avant
   ai_max_per_run: 5          # au plus 5 PDF résumés par passage (ménage le quota Claude)
   level: "collège"
