@@ -140,7 +140,7 @@ def test_process_summaries_questions_and_notifications(settings, monkeypatch):
     assert "http://casa:8085/revision/college" in sent[0][1]
     assert rev.library.files()[0]["summary"].startswith("## Fiche")
     # les deux interros sont à moins de 4 jours ? Physique (demain) oui, Maths (6 jours) non
-    assert [t for t, _ in sent[1:]] == ["Lucas : interro blanche de Physique prête"]
+    assert [t for t, _ in sent[1:]] == ["Lucas : fiche et interro blanche de Physique prêtes"]
     assert rev.questions_text(tests[0]["key"]).startswith("## Interro blanche")
     assert rev.questions_text(tests[1]["key"]) is None
 
@@ -152,7 +152,7 @@ def test_process_summaries_questions_and_notifications(settings, monkeypatch):
     # Trois jours plus tard, l'interro de maths entre dans la fenêtre : le résumé sert de base
     rev.process(tests, TODAY + dt.timedelta(days=3))
     assert "## Fiche" in calls[-1] and "suites" in calls[-1]
-    assert sent[-1][0] == "Lucas : interro blanche de Mathématiques prête"
+    assert sent[-1][0] == "Lucas : fiche et interro blanche de Mathématiques prêtes"
 
 
 def test_revision_page(settings, monkeypatch):
@@ -235,3 +235,39 @@ def test_photo_for_test(settings):
         assert 'class="photos"' in client.get("/enfant/college").text
         bad = client.post(f"/revision/college/photo?key={test['key']}", files=[("photos", ("x.txt", b"hello", "text/plain"))])
         assert bad.status_code == 400
+
+
+FICHE = """Voici la fiche :
+```json
+{"matiere": "Histoire", "chapitre": "Chapitre 2", "titre": "Le monde de l'Islam",
+ "problematique": "Comment naît le **monde de l'Islam** ?",
+ "frise": [{"date": "622", "texte": "L'Hégire"}, {"date": "632", "texte": "Mort de Mohammed"}],
+ "parties": [{"titre": "La naissance de l'Islam", "points": ["**Mohammed** se dit prophète <script>x</script>"],
+              "encadre": {"titre": "3 pouvoirs", "items": ["Politique", "Militaire", "Religieux"], "note": ""}},
+             {"titre": "Un immense empire", "points": ["De l'Inde à l'Espagne"], "encadre": {}}],
+ "definitions": [{"mot": "Calife", "definition": "« **successeur** » de Mohammed"}],
+ "mots_utiles": [], "methode": [], "defi": "Récite jusqu'à **8 sur 8** !"}
+```"""
+
+
+def test_fiche_like_matthieu_model(settings):
+    """Fiche de préparation sur le modèle de la fiche d'histoire de Matthieu : frise, parties A/B, définitions, défi."""
+    def ask(prompt, **kw):
+        if "Fais LA fiche" in prompt:
+            return FICHE
+        return "## Fiche\n- point" if "fiche de révision" in prompt else "## Interro blanche"
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()),
+                     start_scheduler=False, ask=ask, background=False)
+    with TestClient(app) as client:
+        client.post("/refresh")
+        rev = app.state.service.revision["college"]
+        test = client.get("/api/data").json()["children"]["college"]["tests"][0]
+        client.post(f"/revision/college/questions?key={test['key']}")
+        assert rev.fiche(test["key"])["titre"] == "Le monde de l'Islam"
+        page = client.get(f"/revision/college/fiche?key={test['key']}").text
+        assert "La frise des dates à connaître" in page and ">622<" in page
+        assert "<b>Mohammed</b>" in page and "<script>x" not in page
+        assert "Les 1 définition du cours" in page and "Défi" in page and "<b>8 sur 8</b>" in page
+        assert "3 pouvoirs" in page and page.count('class="box"') == 1  # encadré vide ignoré
+        assert "📖 Lire la fiche" in client.get("/enfant/college").text

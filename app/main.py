@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import children as children_mod, claude, daily, fetcher, qrlogin
+from . import children as children_mod, claude, daily, fetcher, qrlogin, revision
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown, section
 from .revision import RevisionService, _fr_date
@@ -49,6 +49,17 @@ def _markdown(text: str | None) -> Markup:
 
 
 TEMPLATES.env.filters["markdown"] = _markdown
+
+
+def _bold(text) -> Markup:
+    """Texte de fiche : HTML neutralisé, **gras** interprété."""
+    import re as _re
+    from markupsafe import escape
+
+    return Markup(_re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", str(escape(str(text or "")))))
+
+
+TEMPLATES.env.filters["bold"] = _bold
 TEMPLATES.env.filters["fr_date"] = _fr_date
 
 
@@ -305,6 +316,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                         "courses": len(subject_files), "files": subject_files[:5],
                         "summaries": sum(1 for f in subject_files if f.get("summary")),
                         "questions": rev.questions_text(key), "photos": rev.library.photos_for(key),
+                        "fiche": rev.fiche(key) is not None,
+                        "fiche_error": (state.get(key) or {}).get("fiche_error"),
                         "questions_error": (state.get(key) or {}).get("questions_error")})
         return out
 
@@ -563,6 +576,18 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             return FileResponse(path, media_type=media.get(path.suffix.lower(), "application/octet-stream"))
         return FileResponse(path, media_type="application/pdf", filename=entry["name"])
 
+    @app.get("/revision/{child_id}/fiche", response_class=HTMLResponse)
+    def revision_fiche(request: Request, child_id: str, key: str):
+        """Fiche de préparation d'une interro, à lire ou à imprimer."""
+        rev = _rev(child_id)
+        fiche = rev.fiche(key)
+        if fiche is None:
+            raise HTTPException(404, "Fiche pas encore préparée")
+        test = next((t for t in _tests(child_id) if t["key"] == key), None) or {}
+        return TEMPLATES.TemplateResponse(request, "fiche.html", {
+            "f": fiche, "child": rev.child, "test": test, "colors": revision.FICHE_COLORS, "soft": revision.FICHE_SOFT,
+        })
+
     @app.post("/revision/{child_id}/photo")
     async def revision_photo(child_id: str, key: str, photos: list[UploadFile], back: str = ""):
         """Photos d'un cours prises au téléphone, ajoutées à la préparation d'une interro."""
@@ -585,7 +610,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             with rev.lock:
                 try:
                     rev.summarize_pending()
-                    rev.generate_questions(test)
+                    rev.prepare(test)
                 except Exception:
                     log.exception("Préparation impossible après l'ajout de photos pour %s", key)
 
@@ -610,7 +635,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         def job():
             with rev.lock:
                 try:
-                    rev.generate_questions(test)
+                    rev.prepare(test)
                 except Exception:
                     log.exception("Questions impossibles pour %s", key)
 

@@ -125,7 +125,7 @@
           {% else %}
           <ul class="steps">
             <li><span class="{{ 'ok' if t.courses else 'no' }}">{{ "✓" if t.courses else "○" }}</span> {{ t.courses }} cours retrouvé{{ "s" if t.courses > 1 }} dans cette matière</li>
-            <li><span class="{{ 'ok' if t.summaries else 'no' }}">{{ "✓" if t.summaries else "○" }}</span> {{ "Fiche de révision prête" if t.summaries else "Fiche pas encore faite" }}</li>
+            <li><span class="{{ 'ok' if t.fiche else 'no' }}">{{ "✓" if t.fiche else "○" }}</span> {{ "Fiche de révision prête" if t.fiche else "Fiche préparée automatiquement quelques jours avant" }}</li>
             <li><span class="{{ 'ok' if t.questions else 'no' }}">{{ "✓" if t.questions else "○" }}</span> {{ "Questions d'entraînement prêtes" if t.questions else "Questions préparées automatiquement quelques jours avant" }}</li>
           </ul>
           {% if t.photos %}<div class="photos">{% for f in t.photos %}<a href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener"><img src="/revision/{{ c.id }}/pdf/{{ f.key }}" alt="{{ f.name }}" loading="lazy"></a>{% endfor %}</div>{% endif %}
@@ -135,12 +135,14 @@
             </label>
           </form>
           {% if t.questions_error %}<p class="error">Questions non générées : {{ t.questions_error }}</p>{% endif %}
-          {% if t.summaries %}<details class="course"><summary><span class="btnv light">📖 Lire la fiche</span></summary>
+          {% if t.fiche_error %}<p class="error">Fiche non générée : {{ t.fiche_error }}</p>{% endif %}
+          {% if t.fiche %}<a class="btnv" href="/revision/{{ c.id }}/fiche?key={{ t.key | urlencode }}">📖 Lire la fiche</a>{% endif %}
+          {% if t.summaries %}<details class="course"><summary><span class="btnv light">🗂 Résumés des cours ({{ t.summaries }})</span></summary>
             {% for f in t.files if f.summary %}<div class="who">{{ f.date | frdt }} · {{ f.name }}</div><div class="md">{{ f.summary | markdown }}</div>{% endfor %}
           </details>{% endif %}
           {% if t.questions %}<details class="course"><summary><span class="btnv">🎯 S'entraîner</span></summary><div class="md">{{ t.questions | markdown }}</div></details>{% endif %}
           <form method="post" action="/revision/{{ c.id }}/questions?key={{ t.key | urlencode }}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}" style="display:inline">
-            <button type="submit" class="btnv light">{{ "↻ Refaire les questions" if t.questions else "⚡ Préparer maintenant" }}</button>
+            <button type="submit" class="btnv light">{{ "↻ Refaire la fiche et les questions" if t.questions or t.fiche else "⚡ Préparer maintenant" }}</button>
           </form>
           {% endif %}
         </div>

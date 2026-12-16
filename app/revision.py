@@ -460,6 +460,63 @@ Prépare une interro blanche en français, en Markdown :
 Appuie-toi uniquement sur les cours fournis. Réponds uniquement avec l'interro blanche."""
 
 
+FICHE_PROMPT = """Tu prépares {name}, élève de {level}, à une interrogation de {subject} le {date}.
+Ce que dit Pronote sur cette interro : {description}
+
+Voici le contenu des derniers cours de {subject} (photos ajoutées par le parent d'abord, puis du plus récent au plus ancien) :
+
+{courses}
+
+Fais LA fiche de révision de cette interro, comme une belle fiche colorée qu'un parent imprime pour un élève de {level} :
+des phrases courtes, les mots importants en **gras**, rien d'inventé (seulement ce qui est dans les cours).
+Réponds UNIQUEMENT avec un objet JSON, sans texte autour, de cette forme :
+{{
+  "matiere": "Histoire",
+  "chapitre": "Chapitre 2 (ou vide si inconnu)",
+  "titre": "Le monde de l'Islam",
+  "problematique": "La grande question du chapitre, en une phrase.",
+  "frise": [{{"date": "622", "texte": "L'Hégire : exil à Médine"}}],
+  "parties": [
+    {{"titre": "La naissance de l'Islam",
+      "points": ["Au VIIe siècle, l'**Arabie** est peuplée de tribus **nomades**."],
+      "encadre": {{"titre": "Mohammed a 3 pouvoirs", "items": ["Politique", "Militaire", "Religieux"],
+                   "note": "Les califes auront les mêmes."}}}}
+  ],
+  "definitions": [{{"mot": "Calife", "definition": "« **Successeur** » de Mohammed, chef religieux, politique et militaire."}}],
+  "mots_utiles": [{{"mot": "Souk", "definition": "marché."}}],
+  "methode": ["Ce qu'il faut savoir refaire (calcul, schéma, carte…)"],
+  "defi": "Un petit défi pour s'entraîner seul (réciter, refaire, cacher les définitions…)."
+}}
+Règles : "frise" seulement s'il y a des dates (sinon []), 8 dates au plus, dans l'ordre ;
+2 à 4 "parties" de 3 à 5 points ; "encadre" facultatif (un schéma simple, les éléments clés, une formule) ;
+"definitions" = les mots à savoir par cœur (jusqu'à 10) ; "mots_utiles" facultatif ; "methode" pour les matières
+où il faut savoir faire (maths, sciences, langues…), sinon [] ; tout en français."""
+
+FICHE_COLORS = ["#0F766E", "#C2410C", "#1D4ED8", "#BE185D", "#15803D", "#6D28D9", "#1E3A8A", "#115E59"]
+FICHE_SOFT = ["#E6F6F3", "#FFF1E6", "#E8EFFD", "#FCE9F2", "#E8F6EC", "#F0EAFB", "#E8EDF8", "#E3F2F0"]
+
+
+def parse_fiche(text: str) -> dict:
+    """Réponse de Claude -> fiche (dict), même entourée de ```json ou de texte."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("La réponse ne contient pas de fiche")
+    data = json.loads(text[start:end + 1])
+    if not isinstance(data, dict) or not data.get("titre"):
+        raise ValueError("Fiche incomplète (pas de titre)")
+    lists = ("frise", "parties", "definitions", "mots_utiles", "methode")
+    for key in lists:
+        if not isinstance(data.get(key), list):
+            data[key] = []
+    for part in data["parties"]:
+        if not isinstance(part.get("points"), list):
+            part["points"] = []
+        if not isinstance(part.get("encadre"), dict) or not part["encadre"].get("items"):
+            part["encadre"] = None
+    data["frise"] = [d for d in data["frise"] if isinstance(d, dict) and d.get("date")][:8]
+    return data
+
+
 class RevisionService:
     """Traitement IA et notifications pour un enfant."""
 
@@ -480,6 +537,53 @@ class RevisionService:
 
     def _save_tests(self, state: dict) -> None:
         _write_json(self.tests_path, state)
+
+    def fiche(self, key: str) -> dict | None:
+        path = self.questions_dir / f"{_slug(key)}.fiche.json"
+        return _read_json(path, None) if path.exists() else None
+
+    def generate_fiche(self, test: dict) -> dict:
+        """Fiche de préparation de l'interro, sur le modèle de la fiche d'histoire de Matthieu."""
+        photos = [f for f in self.library.photos_for(test["key"]) if f["summary"]]
+        keys = {f["key"] for f in photos}
+        courses = photos + [f for f in self.library.for_subject(test["subject"])
+                            if f["summary"] and f["key"] not in keys][:8]
+        parts = []
+        for f in courses:
+            head = (f"### Photo du cours — {f['name']}" if f.get("kind") == "photo"
+                    else f"### Cours du {_fr_date(f['date'])} — {f['name']}")
+            body = f["summary"]
+            if f.get("kind") == "texte":
+                try:
+                    body = self.library.path_of(f).read_text(encoding="utf-8")[:8000] + "\n\n" + body
+                except OSError:
+                    pass
+            parts.append(f"{head}\n{body}")
+        prompt = FICHE_PROMPT.format(
+            name=self.child.display_name, level=self.settings.revision_level, subject=test["subject"],
+            date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
+            courses="\n\n".join(parts) or "(Aucun cours récupéré : fais une fiche à partir de la description de "
+                                         "l'interro et du programme habituel de ce niveau, et dis-le dans la problématique.)",
+        )
+        fiche = parse_fiche(self.ask(prompt, data_dir=self.settings.data_dir))
+        fiche.update({"courses_used": len(courses), "made_at": _now()})
+        self.questions_dir.mkdir(parents=True, exist_ok=True)
+        _write_json(self.questions_dir / f"{_slug(test['key'])}.fiche.json", fiche)
+        state = self.tests_state()
+        state.setdefault(test["key"], {}).update({"fiche_at": _now(), "fiche_error": None})
+        self._save_tests(state)
+        return fiche
+
+    def prepare(self, test: dict) -> None:
+        """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions."""
+        try:
+            self.generate_fiche(test)
+        except Exception as exc:
+            log.warning("Fiche impossible pour %s : %s", test["key"], exc)
+            state = self.tests_state()
+            state.setdefault(test["key"], {})["fiche_error"] = str(exc)
+            self._save_tests(state)
+        self.generate_questions(test)
 
     def questions_text(self, key: str) -> str | None:
         path = self.questions_dir / f"{_slug(key)}.md"
@@ -562,7 +666,7 @@ class RevisionService:
             if t["date"] > horizon or entry.get("questions_at"):
                 continue
             try:
-                self.generate_questions(t)
+                self.prepare(t)
             except Exception as exc:
                 log.warning("Questions impossibles pour %s : %s", t["key"], exc)
                 state = self.tests_state()
@@ -596,7 +700,7 @@ class RevisionService:
         self._save_tests(state)
         try:
             self.notify(
-                f"{self.child.display_name} : interro blanche de {test['subject']} prête",
+                f"{self.child.display_name} : fiche et interro blanche de {test['subject']} prêtes",
                 f"Interro du {_fr_date(test['date'])}. Questions préparées à partir de "
                 f"{len(courses)} cours." + self._link(),
             )
