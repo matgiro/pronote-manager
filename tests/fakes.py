@@ -25,7 +25,7 @@ class FakeClient:
         g = lambda i, d, s, v, o, avg: NS(id=i, date=d, subject=subj(s), grade=v, out_of=o,
                                           average=avg, coefficient="1", comment="")
         self.periods = [
-            NS(name="Trimestre 1", grades=[
+            NS(name="Trimestre 1", id="P1", start=dt.datetime(t.year - 1, 9, 1), end=dt.datetime(t.year + 1, 1, 1), grades=[
                 g("1", t - dt.timedelta(days=1), "Mathématiques", "15", "20", "11,5"),
                 g("2", t - dt.timedelta(days=40), "Anglais", "12", "20", None),
             ]),
@@ -56,7 +56,15 @@ class FakeClient:
     def get_week(self, date):
         return 1
 
-    def post(self, *args, **kwargs):
+    def post(self, function, *args, **kwargs):
+        if function == "PagePresence":
+            d = (self.today - dt.timedelta(days=1)).strftime("%d/%m/%Y")
+            return {"dataSec": {"data": {"listeAbsences": {"V": [
+                {"N": "O1", "G": 46, "L": "Oubli de matériel", "date": {"_T": 7, "V": d + " 10:00:00"},
+                 "commentaire": "Pas de calculatrice", "matiere": {"V": {"L": "MATHEMATIQUES"}},
+                 "demandeur": {"V": {"L": "M. Dupont"}}},
+                {"N": "A1", "G": 13, "L": "Absence", "date": {"_T": 7, "V": d + " 08:00:00"}},
+            ]}}}}
         raise RuntimeError("pas de cahier de textes dans le faux client")
 
     def information_and_surveys(self, date_from=None, date_to=None, only_unread=False):

@@ -286,6 +286,15 @@ def test_daily_dashboard(settings):
         assert 'class="on"' in page and "Le conseil de classe aura lieu jeudi à 17h." in page
         assert "circulaire.pdf" in page and "Photo de classe" in page and "Rentrée" not in page
         assert "Message par message" in page
+        # Espace enfant : sections colorées, devoirs groupés, notes, horaires, cours
+        for s in ("msg", "hw", "gr", "tt", "co", "obs"):
+            assert f'id="p-{s}"' in page
+        assert "Pour demain" in page and "Lire le chapitre 3" in page and "Interro</span>" in page
+        assert "15<small>/20</small>" in page and "classe 11,5" in page
+        assert "Travail à faire" in page and "Cours par matière" in page
+        # Observation en rouge, sur la page de l'enfant et en tuile sur le tableau de bord ; pas les absences
+        assert "Oubli de matériel" in page and "Pas de calculatrice" in page and "Absence" not in page
+        assert home.count("tile obs") == 2 and "M. Dupont" in home
         assert client.get("/enfant/inconnu").status_code == 404
         pj = settings.data_dir / "pieces-jointes" / "college" / "i1"
         pj.mkdir(parents=True)

@@ -164,6 +164,12 @@ def fetch_child(
     else:
         informations_error = None
 
+    try:
+        observations = fetch_observations(client, today)
+    except Exception as exc:
+        log.warning("Observations non récupérées pour %s : %s", child.id, exc)
+        observations = None
+
     from . import revision
 
     extra: dict[str, Any] = {}
@@ -192,8 +198,79 @@ def fetch_child(
         "discussions": discussions,
         "informations": informations,
         "informations_error": informations_error,
+        "observations": observations,
         **_school(client),
     }
+
+
+# Éléments de la vie scolaire (« PagePresence ») : 13 absence, 14 retard, 41 punition.
+# Les autres genres (observations, encouragements…) sont gardés comme observations.
+PRESENCE_SKIP = {13, 14, 41}
+
+
+def presence_items(client: Any) -> list[dict]:
+    """Éléments bruts de la vie scolaire de toutes les périodes, sans doublon."""
+    seen: dict[str, dict] = {}
+    for period in client.periods:
+        try:
+            resp = client.post("PagePresence", 19, {
+                "periode": {"N": period.id, "L": period.name, "G": 2},
+                "DateDebut": {"_T": 7, "V": period.start.strftime("%d/%m/%Y %H:%M:%S")},
+                "DateFin": {"_T": 7, "V": period.end.strftime("%d/%m/%Y %H:%M:%S")},
+            })
+            items = resp["dataSec"]["data"]["listeAbsences"]["V"]
+        except Exception as exc:
+            log.debug("Vie scolaire illisible pour la période %s : %s", getattr(period, "name", "?"), exc)
+            continue
+        for item in items:
+            seen.setdefault(f"{item.get('G')}|{item.get('N')}", item)
+    return list(seen.values())
+
+
+def _pronote_date(value: Any) -> dt.datetime | None:
+    if isinstance(value, dict):
+        value = value.get("V")
+    if not isinstance(value, str):
+        return None
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y"):
+        try:
+            return dt.datetime.strptime(value.strip(), fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _label(value: Any) -> str:
+    if isinstance(value, dict):
+        inner = value.get("V", value)
+        if isinstance(inner, dict):
+            return str(inner.get("L") or "")
+        return str(inner or "") if not isinstance(inner, list) else ""
+    return str(value or "")
+
+
+def fetch_observations(client: Any, today: dt.date) -> list[dict]:
+    """Observations des professeurs (oubli de matériel, travail non fait, encouragements…)."""
+    out = []
+    for item in presence_items(client):
+        if item.get("G") in PRESENCE_SKIP:
+            continue
+        when = _pronote_date(item.get("date")) or _pronote_date(item.get("dateDebut"))
+        kind = _label(item.get("section")) or str(item.get("L") or "") or "Observation"
+        text = _label(item.get("commentaire")) or _label(item.get("observation"))
+        out.append({
+            "id": str(item.get("N")),
+            "genre": item.get("G"),
+            "kind": kind,
+            "title": str(item.get("L") or kind),
+            "text": _clean_text(html_to_text(text)),
+            "date": when.date().isoformat() if when else "",
+            "subject": _label(item.get("matiere")),
+            "author": _label(item.get("demandeur")) or _label(item.get("professeur")),
+            "read": bool(item.get("estLue", True)),
+        })
+    out.sort(key=lambda o: o["date"], reverse=True)
+    return out
 
 
 def _school(client: Any) -> dict[str, str]:

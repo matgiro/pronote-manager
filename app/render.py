@@ -48,6 +48,8 @@ def section(text: str | None, title: str) -> str:
 
 def fr_datetime(value: str | None) -> str:
     """« 2026-12-15T16:38:00+01:00 » -> « 15/12 à 16h38 »."""
+    if value and len(value) == 10 and value[4] == "-":
+        return f"{value[8:10]}/{value[5:7]}"
     if not value or len(value) < 16:
         return value or ""
     return f"{value[8:10]}/{value[5:7]} à {value[11:13]}h{value[14:16]}"

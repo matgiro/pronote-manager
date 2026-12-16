@@ -38,6 +38,7 @@ log = logging.getLogger("pronote")
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 TEMPLATES.env.filters["md"] = mini_markdown
 TEMPLATES.env.filters["frdt"] = fr_datetime
+TEMPLATES.env.filters["subj"] = daily.pretty_subject
 TEMPLATES.env.filters["section"] = section
 
 
@@ -266,14 +267,55 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "informations_error": data.get("informations_error"),
             "informations_count": len(data.get("informations") or []),
         })
+        view["observations_recent"] = daily.recent_observations(data, today)
         if full:
             older = today - dt.timedelta(days=settings.informations_days)
+            all_tests = daily.upcoming_tests(data, today)
+            homework = daily.homework_groups(data, today, all_tests)
             view.update({
                 "older_messages": [m for m in daily.received_messages(data, older) if m["date"][:10] < yesterday.isoformat()],
-                "homework": data.get("homework", []), "grades": data.get("grades", []),
-                "lessons": data.get("lessons", []),
+                "homework_groups": homework,
+                "homework_todo": sum(len(g["items"]) for g in homework if not g.get("done")),
+                "grade_rows": daily.grade_rows(data), "average": daily.recent_average(data),
+                "timetable": daily.timetable(data, today, all_tests),
+                "observations": data.get("observations") or [],
+                "observations_ok": data.get("observations") is not None,
+                "prep": _prep(child, all_tests),
+                "courses": _courses(child),
             })
         return view
+
+    def _prep(child, tests: list[dict]) -> list[dict]:
+        """Préparation de chaque interro à venir : cours retrouvés, questions prêtes."""
+        rev = service.revision.get(child.id)
+        if rev is None:
+            return [{**t, "subject_name": daily.pretty_subject(t["subject"]), "courses": None, "questions": None}
+                    for t in tests]
+        from .revision import norm_subject
+
+        state = rev.tests_state()
+        files = rev.library.files()
+        out = []
+        for t in tests:
+            key = t.get("key") or f"{t['date']}|{norm_subject(t['subject'])}"
+            subject_files = [f for f in files if norm_subject(f["subject"]) == norm_subject(t["subject"])]
+            subject_files.sort(key=lambda f: f["date"], reverse=True)
+            out.append({**t, "key": key, "subject_name": daily.pretty_subject(t["subject"]),
+                        "courses": len(subject_files), "files": subject_files[:5],
+                        "summaries": sum(1 for f in subject_files if f.get("summary")),
+                        "questions": rev.questions_text(key),
+                        "questions_error": (state.get(key) or {}).get("questions_error")})
+        return out
+
+    def _courses(child) -> list[dict] | None:
+        rev = service.revision.get(child.id)
+        if rev is None:
+            return None
+        by_subject: dict[str, list] = {}
+        for f in sorted(rev.library.files(), key=lambda f: f["date"], reverse=True):
+            by_subject.setdefault(f["subject"], []).append(f)
+        return [{"subject": s, "subject_name": daily.pretty_subject(s), "color": daily.SUBJECT_COLORS[daily.subject_index(s)],
+                 "files": fs} for s, fs in sorted(by_subject.items())]
 
     def _tabs(active: str) -> list[dict]:
         tabs = [{"href": "/", "label": "Les deux" if len(settings.children) == 2 else "Tous", "active": active == ""}]
@@ -311,6 +353,18 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         if root not in path.parents or not path.is_file():
             raise HTTPException(404, "Pièce jointe introuvable")
         return FileResponse(path, filename=name, content_disposition_type="inline")
+
+    @app.get("/api/debug/presence/{child_id}")
+    def debug_presence(child_id: str):
+        """Diagnostic : éléments de vie scolaire (observations, punitions…) par genre."""
+        child = next((c for c in settings.children if c.id == child_id), None)
+        if child is None:
+            raise HTTPException(404, "Enfant inconnu")
+        items = fetcher.presence_items(service.client_factory(child))
+        by_genre: dict = {}
+        for item in items:
+            by_genre.setdefault(str(item.get("G")), []).append(item)
+        return {g: {"nombre": len(v), "exemple": v[0]} for g, v in by_genre.items()}
 
     @app.get("/api/debug/informations/{child_id}")
     def debug_informations(child_id: str):
@@ -504,7 +558,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         return RedirectResponse(f"/revision/{child_id}", status_code=303)
 
     @app.post("/revision/{child_id}/questions")
-    def revision_questions(child_id: str, key: str):
+    def revision_questions(child_id: str, key: str, back: str = ""):
         rev = _rev(child_id)
         test = next((t for t in _tests(child_id) if t["key"] == key), None)
         if test is None:
@@ -518,7 +572,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                     log.exception("Questions impossibles pour %s", key)
 
         service.run(job, background=background)
-        return RedirectResponse(f"/revision/{child_id}", status_code=303)
+        target = back if back.startswith("/") and not back.startswith("//") else f"/revision/{child_id}"
+        return RedirectResponse(target, status_code=303)
 
     @app.get("/api/data")
     def data():
