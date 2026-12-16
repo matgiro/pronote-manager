@@ -24,6 +24,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from . import children as children_mod, claude, daily, fetcher, qrlogin, revision
+from . import training as training_mod
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown, section
 from .activity import TRACKER
@@ -62,6 +63,8 @@ def _bold(text) -> Markup:
 
 
 TEMPLATES.env.filters["bold"] = _bold
+TEMPLATES.env.filters["note"] = lambda v: "" if v is None else (
+    str(int(v)) if float(v).is_integer() else f"{float(v):.1f}".replace(".", ","))
 TEMPLATES.env.filters["fr_date"] = _fr_date
 
 
@@ -239,6 +242,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                ask=None, background=True) -> FastAPI:
     settings = settings or load_settings()
     service = Service(settings, client_factory or fetcher.make_client, ask=ask)
+    parent_code = training_mod.ParentCode(settings.data_dir)
     scheduler = BackgroundScheduler(timezone=service.tz)
 
     @asynccontextmanager
@@ -330,8 +334,22 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                         "summaries": sum(1 for f in subject_files if f.get("summary")),
                         "questions": rev.questions_text(key), "photos": rev.library.photos_for(key),
                         "fiche": rev.fiche(key) is not None,
+                        "training": _training_summary(rev.training(key)),
+                        "training_error": (state.get(key) or {}).get("training_error"),
                         "fiche_error": (state.get(key) or {}).get("fiche_error"),
                         "questions_error": (state.get(key) or {}).get("questions_error")})
+        return out
+
+    def _training_summary(data: dict | None) -> dict | None:
+        """Meilleure note et dernière note de chaque niveau d'entraînement."""
+        if data is None:
+            return None
+        out = {}
+        for ex in training_mod.EXERCISES:
+            tries = [a for a in data.get("attempts", []) if a.get("ex") == ex["id"]]
+            out[ex["id"]] = {**ex, "count": len(data.get(ex["id"]) or []), "tries": len(tries),
+                             "best": max((a["score"] for a in tries), default=None),
+                             "last": tries[-1]["score"] if tries else None}
         return out
 
     def _courses(child) -> list[dict] | None:
@@ -631,6 +649,71 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         return TEMPLATES.TemplateResponse(request, "fiche.html", {
             "f": fiche, "child": rev.child, "test": test, "colors": revision.FICHE_COLORS, "soft": revision.FICHE_SOFT,
         })
+
+    def _training_or_404(child_id: str, key: str):
+        rev = _rev(child_id)
+        data = rev.training(key)
+        if data is None:
+            raise HTTPException(404, "Entraînement pas encore préparé")
+        test = next((t for t in _tests(child_id) if t["key"] == key), None) or {"key": key, **{
+            k: data.get(k) for k in ("subject", "date")}}
+        return rev, data, test
+
+    def _training_page(request, rev, data, test, ex=None, result=None, reveal=False, error=None, answers=None):
+        return TEMPLATES.TemplateResponse(request, "training.html", {
+            "child": rev.child, "test": test, "key": test["key"], "summary": _training_summary(data),
+            "ex": training_mod.BY_ID.get(ex) if ex else None,
+            "items": training_mod.public(data, ex) if ex else None,
+            "full": data.get(ex) if (ex and reveal) else None,
+            "result": result, "reveal": reveal, "error": error, "answers": answers or [],
+            "parent_code_set": parent_code.is_set(), "subject": daily.pretty_subject(test.get("subject") or ""),
+        })
+
+    @app.get("/revision/{child_id}/entrainement", response_class=HTMLResponse)
+    def training_page(request: Request, child_id: str, key: str, ex: str | None = None):
+        """Mode S'entraîner : les 4 niveaux, ou un exercice sans les réponses."""
+        rev, data, test = _training_or_404(child_id, key)
+        if ex is not None and ex not in training_mod.BY_ID:
+            raise HTTPException(404, "Exercice inconnu")
+        return _training_page(request, rev, data, test, ex=ex)
+
+    @app.post("/revision/{child_id}/entrainement", response_class=HTMLResponse)
+    async def training_submit(request: Request, child_id: str, key: str, ex: str):
+        """Validation par l'élève : correction et note sur 10 ou 20."""
+        rev, data, test = _training_or_404(child_id, key)
+        if ex not in training_mod.BY_ID:
+            raise HTTPException(404, "Exercice inconnu")
+        form = await request.form()
+        n = len(data.get(ex) or [])
+        answers = [str(form.get(f"r{i}", "")) for i in range(n)]
+        try:
+            with TRACKER.task(f"Correction · {training_mod.BY_ID[ex]['title']} ({rev.child.display_name})"):
+                result = await run_in_threadpool(rev.grade, key, ex, answers)
+        except Exception as exc:
+            log.warning("Correction impossible : %s", exc)
+            return _training_page(request, rev, data, test, ex=ex, answers=answers,
+                                  error=f"La correction n'a pas pu être faite ({exc}). Tes réponses sont gardées : réessaie.")
+        return _training_page(request, rev, rev.training(key), test, ex=ex, result=result, answers=answers)
+
+    @app.post("/revision/{child_id}/entrainement/reponses", response_class=HTMLResponse)
+    async def training_answers(request: Request, child_id: str, key: str, ex: str):
+        """Réponses visibles avec l'exercice, avec le code parent."""
+        rev, data, test = _training_or_404(child_id, key)
+        if ex not in training_mod.BY_ID:
+            raise HTTPException(404, "Exercice inconnu")
+        code = str((await request.form()).get("code", ""))
+        if not parent_code.check(code):
+            return _training_page(request, rev, data, test, ex=ex, error="Code parent incorrect.")
+        return _training_page(request, rev, data, test, ex=ex, reveal=True)
+
+    @app.post("/api/parent-code")
+    def set_parent_code(body: dict = Body(...)):
+        """Code parent (4 à 8 chiffres) ; pour le changer, il faut l'ancien."""
+        try:
+            parent_code.set(str(body.get("code", "")), str(body.get("old", "")))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"ok": True}
 
     @app.post("/revision/{child_id}/photo")
     async def revision_photo(child_id: str, key: str, photos: list[UploadFile], back: str = ""):

@@ -82,6 +82,17 @@
     </div>
     <p id="status" class="help" role="status">Mode actuel : {{ claude.mode }}.</p>
   </form>
+  <form class="card" id="parent-form" autocomplete="off">
+    <strong>Code parent</strong>
+    <p class="help">Il permet d'afficher les réponses des exercices « S'entraîner » en même temps que les questions.
+      Sans lui, l'enfant ne voit les réponses qu'après avoir validé l'exercice.</p>
+    <label for="pc-old">Ancien code (seulement pour le changer)</label>
+    <input id="pc-old" name="old" type="password" inputmode="numeric" maxlength="8">
+    <label for="pc-new">Nouveau code (4 à 8 chiffres)</label>
+    <input id="pc-new" name="code" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" required>
+    <div class="row"><button class="primary" type="submit">Enregistrer le code</button></div>
+    <p id="pc-status" class="help" role="status"></p>
+  </form>
   <div class="card" id="native" hidden>
     <strong>Appli Android</strong>
     <p class="help">Serveur utilisé : <code id="server"></code></p>
@@ -129,6 +140,17 @@ childrenForm.addEventListener("submit", async (e) => {
     childrenStatus.style.color = "";
     childrenStatus.textContent = "Enregistré ✓ Récupération Pronote relancée avec ces réglages.";
   } catch (err) { childrenStatus.style.color = "var(--bad)"; childrenStatus.textContent = err.message; }
+});
+const pcForm = document.getElementById("parent-form"), pcStatus = document.getElementById("pc-status");
+pcForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const res = await fetch("/api/parent-code", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: pcForm.code.value, old: pcForm.old.value }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    pcStatus.style.color = ""; pcStatus.textContent = "Code parent enregistré ✓"; pcForm.reset();
+  } catch (err) { pcStatus.style.color = "var(--bad)"; pcStatus.textContent = err.message; }
 });
 if (window.PronoteNative) {
   document.getElementById("native").hidden = false;

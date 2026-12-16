@@ -123,13 +123,36 @@ def test_written_course_text(tmp_path, settings):
     assert any("Prise de la Bastille" in p for p in prompts), prompts
 
 
+def training_json(n_qcm=10):
+    import json
+    return json.dumps({
+        "qcm": [{"question": f"Q{i}", "choix": ["a", "b", "c", "d"], "reponse": i % 4, "explication": f"car {i}"}
+                for i in range(n_qcm)],
+        "trous_choix": [{"phrase": f"Phrase {i} : le ___ est bleu.", "choix": ["ciel", "mur", "sol"], "reponse": "ciel"}
+                        for i in range(10)],
+        "trous_libres": [{"phrase": "Le livre sacré de l'Islam est le ___.", "reponses": ["Coran"], "indice": "un mot"}
+                         for _ in range(10)],
+        "redaction": [{"question": f"Pourquoi {i} ?", "elements": ["idée"], "exemple": "Parce que c'est ainsi."}
+                      for i in range(5)],
+    })
+
+
+def fake_ask(calls=None):
+    def ask(prompt, **kw):
+        if calls is not None:
+            calls.append(prompt)
+        if "Fais LA fiche" in prompt:
+            return FICHE
+        if "Prépare un entraînement" in prompt:
+            return training_json()
+        return "## Fiche\n- point clé"
+    return ask
+
+
 def test_process_summaries_questions_and_notifications(settings, monkeypatch):
     monkeypatch.setattr(revision, "pdf_text", lambda p: "Une suite arithmétique… " * 20)
     calls, sent = [], []
-
-    def ask(prompt, **kw):
-        calls.append(prompt)
-        return "## Fiche\n- point clé" if "fiche de révision" in prompt else "## Interro blanche\n1. Question ?"
+    ask = fake_ask(calls)
 
     rev = RevisionService(settings, settings.children[1], lambda t, x: sent.append((t, x)), ask=ask)
     rev.library.add(subject="Mathématiques", date=dt.date(2026, 12, 10), name="suites.pdf", content=PDF)
@@ -140,9 +163,9 @@ def test_process_summaries_questions_and_notifications(settings, monkeypatch):
     assert "http://casa:8085/revision/college" in sent[0][1]
     assert rev.library.files()[0]["summary"].startswith("## Fiche")
     # les deux interros sont à moins de 4 jours ? Physique (demain) oui, Maths (6 jours) non
-    assert [t for t, _ in sent[1:]] == ["Lucas : fiche et interro blanche de Physique prêtes"]
-    assert rev.questions_text(tests[0]["key"]).startswith("## Interro blanche")
-    assert rev.questions_text(tests[1]["key"]) is None
+    assert [t for t, _ in sent[1:]] == ["Lucas : fiche et exercices de Physique prêts"]
+    assert len(rev.training(tests[0]["key"])["qcm"]) == 10 and rev.fiche(tests[0]["key"])
+    assert rev.training(tests[1]["key"]) is None
 
     # Le lendemain du passage suivant : rien de nouveau à notifier ni à résumer
     n = len(calls)
@@ -152,7 +175,7 @@ def test_process_summaries_questions_and_notifications(settings, monkeypatch):
     # Trois jours plus tard, l'interro de maths entre dans la fenêtre : le résumé sert de base
     rev.process(tests, TODAY + dt.timedelta(days=3))
     assert "## Fiche" in calls[-1] and "suites" in calls[-1]
-    assert sent[-1][0] == "Lucas : fiche et interro blanche de Mathématiques prêtes"
+    assert sent[-1][0] == "Lucas : fiche et exercices de Mathématiques prêts"
 
 
 def test_revision_page(settings, monkeypatch):
@@ -230,7 +253,7 @@ def test_photo_for_test(settings):
         assert len(rev.library.path_of(photo).read_bytes()) < len(big)  # réduite
         summary_call = next(kw for p, kw in calls if "fiche de révision" in p)
         assert summary_call["allow_read"] is True
-        assert "Photo du cours ajoutée par le parent" in calls[-1][0]
+        assert "Photo du cours — " in calls[-1][0]
         assert client.get(f"/revision/college/pdf/{photo['key']}").headers["content-type"] == "image/jpeg"
         assert 'class="photos"' in client.get("/enfant/college").text
         bad = client.post(f"/revision/college/photo?key={test['key']}", files=[("photos", ("x.txt", b"hello", "text/plain"))])

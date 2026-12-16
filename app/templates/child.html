@@ -126,7 +126,8 @@
           <ul class="steps">
             <li><span class="{{ 'ok' if t.courses else 'no' }}">{{ "✓" if t.courses else "○" }}</span> {{ t.courses }} cours retrouvé{{ "s" if t.courses > 1 }} dans cette matière</li>
             <li><span class="{{ 'ok' if t.fiche else 'no' }}">{{ "✓" if t.fiche else "○" }}</span> {{ "Fiche de révision prête" if t.fiche else "Fiche préparée automatiquement quelques jours avant" }}</li>
-            <li><span class="{{ 'ok' if t.questions else 'no' }}">{{ "✓" if t.questions else "○" }}</span> {{ "Questions d'entraînement prêtes" if t.questions else "Questions préparées automatiquement quelques jours avant" }}</li>
+            <li><span class="{{ 'ok' if t.training else 'no' }}">{{ "✓" if t.training else "○" }}</span> {{ "Exercices d'entraînement prêts (4 niveaux)" if t.training else "Exercices préparés automatiquement quelques jours avant" }}</li>
+            {% if t.training %}{% for e in t.training.values() if e.tries %}<li><span class="ok">★</span> {{ e.title }} : meilleure note {{ e.best | note }}/{{ e.max }}</li>{% endfor %}{% endif %}
           </ul>
           {% if t.photos %}<div class="photos">{% for f in t.photos %}<a href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener"><img src="/revision/{{ c.id }}/pdf/{{ f.key }}" alt="{{ f.name }}" loading="lazy"></a>{% endfor %}</div>{% endif %}
           <form class="snap" method="post" enctype="multipart/form-data" action="/revision/{{ c.id }}/photo?key={{ t.key | urlencode }}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}">
@@ -134,15 +135,15 @@
               <input type="file" name="photos" accept="image/*" capture="environment" multiple hidden onchange="this.form.submit(); this.closest('label').textContent = 'Envoi en cours…'">
             </label>
           </form>
-          {% if t.questions_error %}<p class="error">Questions non générées : {{ t.questions_error }}</p>{% endif %}
+          {% if t.training_error and not t.training %}<p class="error">Exercices non générés : {{ t.training_error }}</p>{% endif %}
           {% if t.fiche_error %}<p class="error">Fiche non générée : {{ t.fiche_error }}</p>{% endif %}
           {% if t.fiche %}<a class="btnv" href="/revision/{{ c.id }}/fiche?key={{ t.key | urlencode }}">📖 Lire la fiche</a>{% endif %}
           {% if t.summaries %}<details class="course"><summary><span class="btnv light">🗂 Résumés des cours ({{ t.summaries }})</span></summary>
             {% for f in t.files if f.summary %}<div class="who">{{ f.date | frdt }} · {{ f.name }}</div><div class="md">{{ f.summary | markdown }}</div>{% endfor %}
           </details>{% endif %}
-          {% if t.questions %}<details class="course"><summary><span class="btnv">🎯 S'entraîner</span></summary><div class="md">{{ t.questions | markdown }}</div></details>{% endif %}
+          {% if t.training %}<a class="btnv" href="/revision/{{ c.id }}/entrainement?key={{ t.key | urlencode }}">🎯 S'entraîner</a>{% endif %}
           <form method="post" action="/revision/{{ c.id }}/questions?key={{ t.key | urlencode }}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}" style="display:inline">
-            <button type="submit" class="btnv light">{{ "↻ Refaire la fiche et les questions" if t.questions or t.fiche else "⚡ Préparer maintenant" }}</button>
+            <button type="submit" class="btnv light">{{ "↻ Refaire la fiche et les exercices" if t.training or t.fiche else "⚡ Préparer maintenant" }}</button>
           </form>
           {% endif %}
         </div>

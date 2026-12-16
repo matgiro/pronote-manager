@@ -543,8 +543,8 @@ class RevisionService:
         path = self.questions_dir / f"{_slug(key)}.fiche.json"
         return _read_json(path, None) if path.exists() else None
 
-    def generate_fiche(self, test: dict) -> dict:
-        """Fiche de préparation de l'interro, sur le modèle de la fiche d'histoire de Matthieu."""
+    def _course_material(self, test: dict) -> tuple[list[dict], str]:
+        """Cours servant à préparer une interro : photos du parent d'abord, puis la matière."""
         photos = [f for f in self.library.photos_for(test["key"]) if f["summary"]]
         keys = {f["key"] for f in photos}
         courses = photos + [f for f in self.library.for_subject(test["subject"])
@@ -560,10 +560,15 @@ class RevisionService:
                 except OSError:
                     pass
             parts.append(f"{head}\n{body}")
+        return courses, "\n\n".join(parts)
+
+    def generate_fiche(self, test: dict) -> dict:
+        """Fiche de préparation de l'interro, sur le modèle de la fiche d'histoire de Matthieu."""
+        courses, text = self._course_material(test)
         prompt = FICHE_PROMPT.format(
             name=self.child.display_name, level=self.settings.revision_level, subject=test["subject"],
             date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
-            courses="\n\n".join(parts) or "(Aucun cours récupéré : fais une fiche à partir de la description de "
+            courses=text or "(Aucun cours récupéré : fais une fiche à partir de la description de "
                                          "l'interro et du programme habituel de ce niveau, et dis-le dans la problématique.)",
         )
         fiche = parse_fiche(self.ask(prompt, data_dir=self.settings.data_dir))
@@ -574,6 +579,66 @@ class RevisionService:
         state.setdefault(test["key"], {}).update({"fiche_at": _now(), "fiche_error": None})
         self._save_tests(state)
         return fiche
+
+    # ---- mode S'entraîner
+    def _training_path(self, key: str) -> Path:
+        return self.questions_dir / f"{_slug(key)}.entrainement.json"
+
+    def training(self, key: str) -> dict | None:
+        path = self._training_path(key)
+        return _read_json(path, None) if path.exists() else None
+
+    def generate_training(self, test: dict) -> dict:
+        from . import training
+
+        courses, text = self._course_material(test)
+        prompt = training.PROMPT.format(
+            name=self.child.display_name, level=self.settings.revision_level, subject=test["subject"],
+            date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
+            courses=text or "(Aucun cours récupéré : appuie-toi sur la description de l'interro et le programme habituel.)",
+        )
+        data = training.parse(self.ask(prompt, data_dir=self.settings.data_dir))
+        data.update({"made_at": _now(), "courses_used": len(courses), "subject": test["subject"], "date": test["date"]})
+        self.questions_dir.mkdir(parents=True, exist_ok=True)
+        _write_json(self._training_path(test["key"]), {**data, "attempts": []})
+        state = self.tests_state()
+        state.setdefault(test["key"], {}).update({"training_at": _now(), "training_error": None})
+        self._save_tests(state)
+        return data
+
+    def save_attempt(self, key: str, result: dict, answers: list[str]) -> None:
+        data = self.training(key)
+        if data is None:
+            return
+        data.setdefault("attempts", []).append({**result, "answers": answers, "at": _now()})
+        data["attempts"] = data["attempts"][-50:]
+        _write_json(self._training_path(key), data)
+
+    def grade(self, key: str, ex: str, answers: list[str]) -> dict:
+        from . import training
+
+        data = self.training(key)
+        if data is None or ex not in training.BY_ID:
+            raise KeyError(ex)
+        if ex == "redaction":
+            ask = lambda prompt: self.ask(prompt, data_dir=self.settings.data_dir)
+            result = training.grade_redaction(data, answers, ask, self.child.display_name,
+                                              self.settings.revision_level, data.get("subject", ""))
+        else:
+            result = training.grade_auto(data, ex, answers)
+        self.save_attempt(key, result, answers)
+        return result
+
+    def _notify_ready(self, test: dict) -> None:
+        state = self.tests_state().get(test["key"], {})
+        ready = [label for label, k in (("fiche", "fiche_at"), ("exercices", "training_at")) if state.get(k)]
+        if not ready:
+            return
+        try:
+            self.notify(f"{self.child.display_name} : {' et '.join(ready)} de {test['subject']} prêts",
+                        f"Interro du {_fr_date(test['date'])}." + self._link())
+        except Exception:
+            log.exception("Notification de préparation impossible")
 
     def prepare(self, test: dict) -> None:
         """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions."""
@@ -587,8 +652,16 @@ class RevisionService:
                 state = self.tests_state()
                 state.setdefault(test["key"], {})["fiche_error"] = str(exc)
                 self._save_tests(state)
-            t.step("Interro blanche")
-            self.generate_questions(test)
+            t.step("Exercices pour s'entraîner")
+            try:
+                self.generate_training(test)
+            except Exception as exc:
+                state = self.tests_state()
+                state.setdefault(test["key"], {})["training_error"] = str(exc)
+                self._save_tests(state)
+                raise
+            finally:
+                self._notify_ready(test)
 
     def questions_text(self, key: str) -> str | None:
         path = self.questions_dir / f"{_slug(key)}.md"
@@ -692,8 +765,10 @@ class RevisionService:
         state = self.tests_state()
         for t in tests:
             entry = state.get(t["key"], {})
-            if t["date"] > horizon or entry.get("questions_at"):
+            if t["date"] > horizon or entry.get("training_at") or entry.get("prepared_on") == today.isoformat():
                 continue
+            state.setdefault(t["key"], {})["prepared_on"] = today.isoformat()  # pas de nouvel essai avant demain
+            self._save_tests(state)
             try:
                 self.prepare(t)
             except Exception as exc:
