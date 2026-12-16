@@ -659,13 +659,14 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             k: data.get(k) for k in ("subject", "date")}}
         return rev, data, test
 
-    def _training_page(request, rev, data, test, ex=None, result=None, reveal=False, error=None, answers=None):
+    def _training_page(request, rev, data, test, ex=None, result=None, reveal=False, error=None, answers=None,
+                       notice=None):
         return TEMPLATES.TemplateResponse(request, "training.html", {
             "child": rev.child, "test": test, "key": test["key"], "summary": _training_summary(data),
             "ex": training_mod.BY_ID.get(ex) if ex else None,
             "items": training_mod.public(data, ex) if ex else None,
             "full": data.get(ex) if (ex and reveal) else None,
-            "result": result, "reveal": reveal, "error": error, "answers": answers or [],
+            "result": result, "reveal": reveal, "error": error, "answers": answers or [], "notice": notice,
             "parent_code_set": parent_code.is_set(), "subject": daily.pretty_subject(test.get("subject") or ""),
         })
 
@@ -705,6 +706,17 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         if not parent_code.check(code):
             return _training_page(request, rev, data, test, ex=ex, error="Code parent incorrect.")
         return _training_page(request, rev, data, test, ex=ex, reveal=True)
+
+    @app.post("/revision/{child_id}/entrainement/effacer", response_class=HTMLResponse)
+    async def training_clear(request: Request, child_id: str, key: str):
+        """Efface toutes les notes d'entraînement de cette interro, avec le code parent."""
+        rev, data, test = _training_or_404(child_id, key)
+        code = str((await request.form()).get("code", ""))
+        if not parent_code.check(code):
+            return _training_page(request, rev, data, test, error="Code parent incorrect : résultats non effacés.")
+        n = rev.clear_attempts(key)
+        return _training_page(request, rev, rev.training(key), test,
+                              notice=f"{n} résultat{'s' if n > 1 else ''} effacé{'s' if n > 1 else ''}.")
 
     @app.post("/api/parent-code")
     def set_parent_code(body: dict = Body(...)):

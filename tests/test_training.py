@@ -91,3 +91,9 @@ def test_training_pages(settings):
         good = client.post(f"/revision/college/entrainement/reponses?key={key}&ex=trous_libres", data={"code": "2468"})
         assert 'class="answer">Coran' in good.text
         assert client.get(f"/revision/college/entrainement?key={key}&ex=autre").status_code == 404
+        # Effacer les résultats (essais du parent), avec le code parent
+        assert "Effacer les résultats" in client.get(f"/revision/college/entrainement?key={key}").text
+        res = client.post(f"/revision/college/entrainement/effacer?key={key}", data={"code": "0000"})
+        assert "résultats non effacés" in res.text and "10/10" in res.text
+        res = client.post(f"/revision/college/entrainement/effacer?key={key}", data={"code": "2468"})
+        assert "2 résultats effacés" in res.text and "10/10" not in res.text and res.text.count("Pas encore fait") == 4

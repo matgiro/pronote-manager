@@ -614,6 +614,16 @@ class RevisionService:
         data["attempts"] = data["attempts"][-50:]
         _write_json(self._training_path(key), data)
 
+    def clear_attempts(self, key: str) -> int:
+        """Efface les résultats d'entraînement d'une interro (ex. essais faits par un parent)."""
+        data = self.training(key)
+        if data is None:
+            return 0
+        n = len(data.get("attempts", []))
+        data["attempts"] = []
+        _write_json(self._training_path(key), data)
+        return n
+
     def grade(self, key: str, ex: str, answers: list[str]) -> dict:
         from . import training
 

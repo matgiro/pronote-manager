@@ -65,6 +65,7 @@
   </div>
 
   {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="err" style="background:#DCFCE7;color:#166534">✓ {{ notice }}</div>{% endif %}
 
   {% if not ex %}
   {% set palette = ["#0F766E", "#1D4ED8", "#C2410C", "#BE185D"] %}
@@ -79,6 +80,18 @@
     {% endfor %}
   </div>
   <p class="hint" style="margin-top:14px">Les réponses ne s'affichent qu'après avoir validé un exercice.</p>
+  {% if summary.values() | selectattr("tries") | list %}
+  <details class="parent">
+    <summary>🗑 Effacer les résultats (parent)</summary>
+    {% if parent_code_set %}
+    <p class="hint">Efface toutes les notes de cet entraînement, par exemple des essais faits à la place de l'enfant.</p>
+    <form method="post" action="/revision/{{ child.id }}/entrainement/effacer?key={{ key | urlencode }}">
+      <input type="password" name="code" inputmode="numeric" placeholder="Code parent" aria-label="Code parent" required>
+      <button class="btn light" type="submit">Effacer</button>
+    </form>
+    {% else %}<p class="hint">Choisis d'abord un code parent dans <a href="/settings">⚙ Réglages</a>.</p>{% endif %}
+  </details>
+  {% endif %}
 
   {% elif result %}
   {% set pct = result.score / result.max %}
