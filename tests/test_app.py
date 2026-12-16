@@ -295,6 +295,14 @@ def test_daily_dashboard(settings):
         # Observation en rouge, sur la page de l'enfant et en tuile sur le tableau de bord ; pas les absences
         assert "Oubli de matériel" in page and "Pas de calculatrice" in page and "Absence" not in page
         assert home.count("tile obs") == 2 and "M. Dupont" in home
+        # Observation cochée lue dans Pronote : plus en rouge ni sur l'accueil, mais dans « Déjà lues »
+        assert "Exercices non faits" not in home and "Déjà lues" in page and "Exercices non faits" in page
+        # Marquée lue dans l'appli : elle quitte l'accueil
+        res = client.post("/observations/college/O1/lue?back=/", follow_redirects=False)
+        assert res.status_code == 303 and res.headers["location"] == "/"
+        home2 = client.get("/").text
+        assert home2.count("tile obs") == 1
+        assert client.post("/observations/inconnu/O1/lue").status_code == 404
         assert client.get("/enfant/inconnu").status_code == 404
         pj = settings.data_dir / "pieces-jointes" / "college" / "i1"
         pj.mkdir(parents=True)

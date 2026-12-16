@@ -39,7 +39,7 @@
       <button type="button" data-s="gr"><big>⭐</big>Notes</button>
       <button type="button" data-s="tt"><big>🗓</big>Horaires</button>
       <button type="button" data-s="co"><big>📚</big>Cours</button>
-      {% if obs %}<button type="button" data-s="obs"><big>❗</big>Observ.</button>{% endif %}
+      {% if obs %}<button type="button" data-s="obs"><big>{{ "❗" if obs | rejectattr("read") | list else "✓" }}</big>Observ.</button>{% endif %}
     </nav>
 
     {# ---------- Messages ---------- #}
@@ -175,11 +175,25 @@
     {# ---------- Observations ---------- #}
     {% if obs %}
     <div class="panel" id="p-obs"><div class="box">
-      {% for o in obs %}
+      {% set unread = obs | rejectattr("read") | list %}{% set seen = obs | selectattr("read") | list %}
+      {% if unread %}<div class="daytitle" style="color:var(--test)">À lire</div>{% endif %}
+      {% for o in unread %}
       <div class="item">
         <span class="bang">!</span>
         <div class="grow">
           <b style="color:var(--test)">{{ o.kind or "Observation" }}</b>{% if o.subject %} · {{ o.subject | subj }}{% endif %} <span class="who">· {{ o.date | frdt }}</span>
+          {% if o.text %}<div class="x">{{ o.text }}</div>{% endif %}
+          {% if o.author %}<div class="who">{{ o.author }}</div>{% endif %}
+        </div>
+        <form method="post" action="/observations/{{ c.id }}/{{ o.id | urlencode }}/lue?back={{ ('/enfant/' ~ c.id ~ '#obs') | urlencode }}"><button type="submit" class="btnv light" style="margin:0">✓ Lue</button></form>
+      </div>
+      {% endfor %}
+      {% if seen %}<div class="daytitle">Déjà lues</div>{% endif %}
+      {% for o in seen %}
+      <div class="item" style="opacity:.6">
+        <span class="bang" style="background:#94a3b8">✓</span>
+        <div class="grow">
+          <b>{{ o.kind or "Observation" }}</b>{% if o.subject %} · {{ o.subject | subj }}{% endif %} <span class="who">· {{ o.date | frdt }}</span>
           {% if o.text %}<div class="x">{{ o.text }}</div>{% endif %}
           {% if o.author %}<div class="who">{{ o.author }}</div>{% endif %}
         </div>

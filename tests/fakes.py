@@ -63,6 +63,8 @@ class FakeClient:
                 {"N": "O1", "G": 46, "L": "Oubli de matériel", "date": {"_T": 7, "V": d + " 10:00:00"},
                  "commentaire": "Pas de calculatrice", "matiere": {"V": {"L": "MATHEMATIQUES"}},
                  "demandeur": {"V": {"L": "M. Dupont"}}},
+                {"N": "O2", "G": 46, "L": "Travail non fait", "date": {"_T": 7, "V": d + " 11:00:00"}, "estLue": True,
+                 "commentaire": "Exercices non faits", "matiere": {"V": {"L": "ANGLAIS"}}},
                 {"N": "A1", "G": 13, "L": "Absence", "date": {"_T": 7, "V": d + " 08:00:00"}},
             ]}}}}
         raise RuntimeError("pas de cahier de textes dans le faux client")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import json
 import logging
 import os
 import threading
@@ -278,7 +279,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "informations_error": data.get("informations_error"),
             "informations_count": len(data.get("informations") or []),
         })
-        view["observations_recent"] = daily.recent_observations(data, today)
+        read_ids = _read_observations(child.id)
+        view["observations_recent"] = daily.recent_observations(data, today, read_ids=read_ids)
         if full:
             older = today - dt.timedelta(days=settings.informations_days)
             all_tests = daily.upcoming_tests(data, today)
@@ -289,7 +291,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                 "homework_todo": sum(len(g["items"]) for g in homework if not g.get("done")),
                 "grade_rows": daily.grade_rows(data), "average": daily.recent_average(data),
                 "timetable": daily.timetable(data, today, all_tests),
-                "observations": data.get("observations") or [],
+                "observations": daily.observations(data, read_ids),
                 "observations_ok": data.get("observations") is not None,
                 "prep": _prep(child, all_tests),
                 "courses": _courses(child),
@@ -372,6 +374,32 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         if root not in path.parents or not path.is_file():
             raise HTTPException(404, "Pièce jointe introuvable")
         return FileResponse(path, filename=name, content_disposition_type="inline")
+
+    def _read_observations_path() -> Path:
+        return Path(settings.data_dir) / "observations-lues.json"
+
+    def _read_observations(child_id: str) -> set[str]:
+        try:
+            return set(json.loads(_read_observations_path().read_text(encoding="utf-8")).get(child_id, []))
+        except (OSError, ValueError):
+            return set()
+
+    @app.post("/observations/{child_id}/{obs_id}/lue")
+    def mark_observation_read(child_id: str, obs_id: str, back: str = ""):
+        """Marque une observation comme lue dans l'appli (elle quitte la liste rouge et l'accueil)."""
+        if not any(c.id == child_id for c in settings.children):
+            raise HTTPException(404, "Enfant inconnu")
+        path = _read_observations_path()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        ids = set(data.get(child_id, [])) | {obs_id}
+        data[child_id] = sorted(ids)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        target = back if back.startswith("/") and not back.startswith("//") else f"/enfant/{child_id}#obs"
+        return RedirectResponse(target, status_code=303)
 
     @app.get("/api/debug/presence/{child_id}")
     def debug_presence(child_id: str):

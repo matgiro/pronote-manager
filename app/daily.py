@@ -153,9 +153,17 @@ def pretty_subject(subject: str) -> str:
     return name or "—"
 
 
-def recent_observations(data: dict[str, Any], today: dt.date, days: int = 7) -> list[dict[str, Any]]:
+def observations(data: dict[str, Any], read_ids: set[str] | None = None) -> list[dict[str, Any]]:
+    """Observations, avec « read » vrai si elle est cochée lue dans Pronote ou marquée lue dans l'appli."""
+    read_ids = read_ids or set()
+    return [{**o, "read": bool(o.get("read")) or str(o.get("id")) in read_ids} for o in data.get("observations") or []]
+
+
+def recent_observations(data: dict[str, Any], today: dt.date, days: int = 7,
+                        read_ids: set[str] | None = None) -> list[dict[str, Any]]:
+    """Observations récentes et pas encore lues : la tuile rouge du tableau de bord."""
     since = (today - dt.timedelta(days=days)).isoformat()
-    return [o for o in data.get("observations") or [] if o.get("date", "") >= since]
+    return [o for o in observations(data, read_ids) if o.get("date", "") >= since and not o["read"]]
 
 
 def homework_groups(data: dict[str, Any], today: dt.date, tests: list[dict]) -> list[dict[str, Any]]:

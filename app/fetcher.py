@@ -249,6 +249,18 @@ def _label(value: Any) -> str:
     return str(value or "")
 
 
+def _observation_read(item: dict) -> bool:
+    """Observation cochée « lue » dans Pronote (prise de connaissance du parent).
+    Sans information, elle est considérée comme non lue pour rester visible."""
+    for key in ("estLue", "lue", "estVue", "priseDeConnaissance", "avecPriseDeConnaissance"):
+        value = item.get(key)
+        if isinstance(value, dict):
+            value = value.get("V")
+        if value is True:
+            return True
+    return any(item.get(k) for k in ("dateLecture", "datePriseDeConnaissance", "dateAR"))
+
+
 def fetch_observations(client: Any, today: dt.date) -> list[dict]:
     """Observations des professeurs (oubli de matériel, travail non fait, encouragements…)."""
     out = []
@@ -267,7 +279,7 @@ def fetch_observations(client: Any, today: dt.date) -> list[dict]:
             "date": when.date().isoformat() if when else "",
             "subject": _label(item.get("matiere")),
             "author": _label(item.get("demandeur")) or _label(item.get("professeur")),
-            "read": bool(item.get("estLue", True)),
+            "read": _observation_read(item),
         })
     out.sort(key=lambda o: o["date"], reverse=True)
     return out
