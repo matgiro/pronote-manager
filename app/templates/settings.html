@@ -2,6 +2,8 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pronote — réglages</title>
 <link rel="stylesheet" href="/static/style.css">
@@ -9,7 +11,7 @@
 <body>
 <header>
   <div><h1>⚙ Réglages</h1><small>Résumés des discussions avec Claude</small></div>
-  <nav><a href="/discussions">Discussions</a><a href="/">Tableau de bord</a></nav>
+  <nav><a href="/">Tableau de bord</a></nav>
 </header>
 <main style="grid-template-columns:minmax(0, 640px)">
   <form class="card" id="children-form" autocomplete="off">
@@ -95,8 +97,10 @@
   </form>
   <div class="card" id="native" hidden>
     <strong>Appli Android</strong>
-    <p class="help">Serveur utilisé : <code id="server"></code></p>
-    <button type="button" id="change-server">Changer l'adresse du serveur</button>
+    <p class="help">Connexion : <b id="mode"></b> · serveur utilisé : <code id="server"></code></p>
+    <p class="help">« Local » sert à la maison (adresse du CasaOS sur le wifi), « Tailscale » à l'extérieur.
+      Si l'adresse choisie ne répond pas, l'appli essaie l'autre toute seule.</p>
+    <button type="button" id="change-server">Changer le mode ou les adresses</button>
   </div>
 </main>
 <script>
@@ -155,6 +159,7 @@ pcForm.addEventListener("submit", async (e) => {
 if (window.PronoteNative) {
   document.getElementById("native").hidden = false;
   document.getElementById("server").textContent = PronoteNative.serverUrl();
+  document.getElementById("mode").textContent = PronoteNative.mode && PronoteNative.mode() === "tailscale" ? "Tailscale" : "Local";
   document.getElementById("change-server").onclick = () => PronoteNative.changeServer();
 }
 const form = document.getElementById("form"), statusEl = document.getElementById("status");

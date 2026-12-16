@@ -15,29 +15,37 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
-import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.TextView
+import android.widget.Toast
 
 /**
- * Affiche les discussions Pronote résumées par pronote-manager (sur le CasaOS) dans une WebView,
- * comme l'appli Rameur. Rien n'est stocké sur le téléphone à part l'adresse du serveur.
+ * Affiche le tableau de bord pronote-manager (sur le CasaOS) dans une WebView, comme l'appli Rameur.
+ * Deux adresses : « Local » (wifi de la maison) et « Tailscale » (à l'extérieur). Si celle du mode
+ * choisi ne répond pas, l'appli essaie l'autre une fois. Rien d'autre n'est stocké sur le téléphone.
  */
 class MainActivity : Activity() {
 
     private lateinit var web: WebView
     private val prefs by lazy { getSharedPreferences("pronote", MODE_PRIVATE) }
     private var serverDialogOpen = false
+    private var triedOther = false
+    private var pageFailed = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#F5F6F8")
-        window.navigationBarColor = Color.parseColor("#F5F6F8")
+        window.statusBarColor = Color.parseColor("#2F6FDE")
+        window.navigationBarColor = Color.parseColor("#F3F5FB")
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+
+        migrate()
 
         web = WebView(this)
-        web.setBackgroundColor(Color.parseColor("#F5F6F8"))
+        web.setBackgroundColor(Color.parseColor("#F3F5FB"))
         setContentView(web)
 
         with(web.settings) {
@@ -50,14 +58,25 @@ class MainActivity : Activity() {
 
         web.webViewClient = object : WebViewClient() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) runOnUiThread {
-                    askServer("Le serveur ne répond pas à cette adresse (${error.description}).")
+                if (request.isForMainFrame) {
+                    pageFailed = true
+                    runOnUiThread { onServerError(error.description.toString()) }
                 }
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                pageFailed = false
+            }
+
+            // Page chargée sans erreur : le prochain échec pourra de nouveau essayer l'autre adresse
+            override fun onPageFinished(view: WebView, url: String) {
+                if (!pageFailed) triedOther = false
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
-                if (url.host == Uri.parse(serverUrl()).host) return false
+                val known = listOf(localUrl(), tailscaleUrl()).filter { it.isNotEmpty() }.map { Uri.parse(it).host }
+                if (url.host in known) return false
                 // Les autres sites s'ouvrent dans le navigateur : la page reste en place
                 return try {
                     startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
@@ -65,13 +84,13 @@ class MainActivity : Activity() {
             }
         }
 
-        if (prefs.getString("server", null) == null) askServer(null) else web.loadUrl(startUrl())
+        if (localUrl().isEmpty() && tailscaleUrl().isEmpty()) askServer(null) else open()
     }
 
     // Au retour dans l'appli, on recharge pour voir les nouveaux messages
     override fun onRestart() {
         super.onRestart()
-        if (prefs.contains("server")) web.reload()
+        if (serverUrl().isNotEmpty()) web.reload()
     }
 
     // Retour : page précédente, sinon on met l'appli en arrière-plan sans la fermer
@@ -80,47 +99,121 @@ class MainActivity : Activity() {
         if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
     }
 
-    private fun serverUrl(): String = prefs.getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER
+    // ---------- adresses et mode ----------
 
-    private fun startUrl(): String = serverUrl() + "/"
+    /** Anciennes versions : une seule adresse « server », parfois avec /discussions au bout. */
+    private fun migrate() {
+        val old = prefs.getString("server", null) ?: return
+        if (!prefs.contains("local")) prefs.edit().putString("local", clean(old)).putString("mode", "local").apply()
+        prefs.edit().remove("server").apply()
+    }
 
-    // Pont pour la page ⚙ Réglages : bouton « Changer l'adresse du serveur »
+    /** Garde seulement http(s)://hôte:port, sans chemin (l'appli s'ouvre toujours sur le tableau de bord). */
+    private fun clean(raw: String): String {
+        var url = raw.trim()
+        if (url.isEmpty()) return ""
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
+        val uri = Uri.parse(url)
+        val host = uri.host ?: return ""
+        val port = if (uri.port > 0) ":" + uri.port else ""
+        return "${uri.scheme}://$host$port"
+    }
+
+    private fun localUrl(): String = prefs.getString("local", "") ?: ""
+    private fun tailscaleUrl(): String = prefs.getString("tailscale", "") ?: ""
+    private fun mode(): String {
+        val m = prefs.getString("mode", "local") ?: "local"
+        if (m == "tailscale" && tailscaleUrl().isEmpty()) return "local"
+        if (m == "local" && localUrl().isEmpty() && tailscaleUrl().isNotEmpty()) return "tailscale"
+        return m
+    }
+
+    private fun serverUrl(): String = if (mode() == "tailscale") tailscaleUrl() else localUrl()
+
+    private fun open() {
+        web.loadUrl(serverUrl() + "/")
+    }
+
+    private fun onServerError(description: String) {
+        val other = if (mode() == "tailscale") "local" else "tailscale"
+        val otherUrl = if (other == "tailscale") tailscaleUrl() else localUrl()
+        if (!triedOther && otherUrl.isNotEmpty()) {
+            triedOther = true
+            prefs.edit().putString("mode", other).apply()
+            Toast.makeText(this, "Pas de réponse : essai en mode ${label(other)}…", Toast.LENGTH_SHORT).show()
+            open()
+            return
+        }
+        askServer("Le serveur ne répond pas ($description). Vérifie le wifi ou Tailscale, ou les adresses.")
+    }
+
+    private fun label(m: String) = if (m == "tailscale") "Tailscale" else "Local"
+
+    // Pont pour les pages : bouton 🏠 Local / 🌐 Tailscale et ⚙ Réglages
     inner class Bridge {
         @JavascriptInterface fun changeServer() = runOnUiThread { askServer(null) }
         @JavascriptInterface fun serverUrl(): String = this@MainActivity.serverUrl()
+        @JavascriptInterface fun mode(): String = this@MainActivity.mode()
     }
 
     private fun askServer(message: String?) {
         if (serverDialogOpen) return
         serverDialogOpen = true
-        val input = EditText(this).apply {
-            setText(serverUrl())
+        val density = resources.displayMetrics.density
+        val pad = (20 * density).toInt()
+
+        val group = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rLocal = RadioButton(this).apply { id = View.generateViewId(); text = "🏠 Local" }
+        val rTail = RadioButton(this).apply { id = View.generateViewId(); text = "🌐 Tailscale" }
+        group.addView(rLocal)
+        group.addView(rTail)
+        group.check(if (mode() == "tailscale") rTail.id else rLocal.id)
+
+        fun field(value: String, hint: String) = EditText(this).apply {
+            setText(value)
+            this.hint = hint
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine()
         }
-        val frame = FrameLayout(this).apply {
-            val p = (20 * resources.displayMetrics.density).toInt()
-            setPadding(p, p / 2, p, 0)
-            addView(input)
+        fun caption(text: String) = TextView(this).apply {
+            this.text = text
+            setPadding(0, pad / 2, 0, 0)
         }
+        val local = field(localUrl().ifEmpty { DEFAULT_LOCAL }, DEFAULT_LOCAL)
+        val tail = field(tailscaleUrl(), "http://100.x.y.z:8085")
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(caption("Mode de connexion"))
+            addView(group)
+            addView(caption("Adresse locale (wifi de la maison)"))
+            addView(local)
+            addView(caption("Adresse Tailscale (à l'extérieur), facultatif"))
+            addView(tail)
+        }
+
         AlertDialog.Builder(this)
-            .setTitle("Adresse de Pronote sur le CasaOS")
-            .setMessage(message ?: "Exemple : http://192.168.1.27:8085")
-            .setView(frame)
-            .setCancelable(prefs.contains("server"))
+            .setTitle("Connexion au CasaOS")
+            .setMessage(message ?: "Si l'adresse du mode choisi ne répond pas, l'appli essaie l'autre.")
+            .setView(box)
+            .setCancelable(serverUrl().isNotEmpty())
             .setOnDismissListener { serverDialogOpen = false }
             .setPositiveButton("OK") { _, _ ->
-                var url = input.text.toString().trim().trimEnd('/')
-                if (!url.startsWith("http")) url = "http://$url"
-                if (url.endsWith("/discussions")) url = url.removeSuffix("/discussions")
-                prefs.edit().putString("server", url).apply()
-                web.loadUrl(startUrl())
+                val chosen = if (group.checkedRadioButtonId == rTail.id) "tailscale" else "local"
+                prefs.edit()
+                    .putString("local", clean(local.text.toString()))
+                    .putString("tailscale", clean(tail.text.toString()))
+                    .putString("mode", chosen)
+                    .apply()
+                triedOther = false
+                if (serverUrl().isEmpty()) askServer("Indique au moins une adresse.") else open()
             }
-            .setNeutralButton("Réessayer") { _, _ -> web.loadUrl(startUrl()) }
+            .setNeutralButton("Réessayer") { _, _ -> triedOther = false; open() }
             .show()
     }
 
     companion object {
-        private const val DEFAULT_SERVER = "http://192.168.1.27:8085"
+        private const val DEFAULT_LOCAL = "http://192.168.1.27:8085"
     }
 }

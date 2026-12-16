@@ -493,7 +493,10 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         return RedirectResponse(back, status_code=303)
 
     @app.get("/discussions", response_class=HTMLResponse)
-    def discussions_page(request: Request):
+    def discussions_page(request: Request, voir: str = ""):
+        if not voir:
+            # Onglet retiré : l'ancienne adresse (CasaOS, appli Android) ouvre le tableau de bord
+            return RedirectResponse("/", status_code=307)
         snap = service.store.snapshot()
         children = []
         for c in settings.children:

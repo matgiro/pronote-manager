@@ -98,7 +98,7 @@ def test_discussions_summary(settings):
         service.summarize_discussions()
         assert len(calls) == 2  # rien de nouveau : cache
 
-        page = client.get("/discussions").text
+        page = client.get("/discussions?voir=1").text
         assert "<h4>À faire</h4>" in page and "<li>Signer l&#39;autorisation avant vendredi</li>" in page
         assert "Sortie au musée" in page and "Question sur les devoirs" in page
 
@@ -121,7 +121,7 @@ def test_summary_error_keeps_page(settings):
     app.state.service.ask = failing
     with TestClient(app) as client:
         app.state.service.refresh(background=False)
-        page = client.get("/discussions").text
+        page = client.get("/discussions?voir=1").text
         assert "Résumé impossible : Claude n&#39;est pas connecté" in page
 
 
@@ -278,6 +278,10 @@ def test_daily_dashboard(settings):
         assert "Conseil de classe jeudi à 17h." in home and "Prévoir 5 € pour la sortie." in home
         assert "08h00 → 10h00" in home and "Prof. absent" in home
         assert 'href="/discussions"' not in home  # onglet Discussions retiré
+        # L'ancienne adresse (CasaOS, appli Android) mène au tableau de bord ; l'icône est servie
+        res = client.get("/discussions", follow_redirects=False)
+        assert res.status_code == 307 and res.headers["location"] == "/"
+        assert client.get("/static/icon.png").headers["content-type"] == "image/png"
         assert "Physique" in home  # interro repérée dans l'emploi du temps, pour les deux enfants
         assert home.count("📝 Interros") == 2
         assert home.count('data-view="veille"') == 4 and home.count('data-view="demain"') == 4  # boutons + vues

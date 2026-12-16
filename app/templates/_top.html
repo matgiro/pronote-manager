@@ -1,7 +1,10 @@
 <div class="top">
   <div class="bar">
     <div><h1>Pronote</h1><small>{{ today_label | capitalize }}{% if updated_at %} · mis à jour à {{ updated_at[11:16].replace(":", "h") }}{% endif %}</small></div>
-    <form method="post" action="/refresh?back={{ back }}"><button type="submit">↻ Actualiser</button></form>
+    <div style="display:flex;gap:.4rem;align-items:center">
+      <button type="button" id="net-mode" hidden title="Connexion de l'appli : local ou Tailscale"></button>
+      <form method="post" action="/refresh?back={{ back }}"><button type="submit">↻ Actualiser</button></form>
+    </div>
   </div>
 </div>
 <nav class="tabs">
@@ -43,4 +46,12 @@
   }
   poll();
 })();
+</script>
+<script>
+if (window.PronoteNative && PronoteNative.mode) {
+  const b = document.getElementById("net-mode");
+  b.hidden = false;
+  b.textContent = PronoteNative.mode() === "tailscale" ? "🌐 Tailscale" : "🏠 Local";
+  b.onclick = () => PronoteNative.changeServer();
+}
 </script>
