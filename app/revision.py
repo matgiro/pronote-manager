@@ -126,10 +126,14 @@ class CourseLibrary:
         self.index_path = self.root / "index.json"
         self._lock = threading.Lock()
         self.data = _read_json(self.index_path, {"files": {}, "weeks_done": []})
-        if self.data.get("version", 1) < 3:
-            # v2 : toutes les pièces jointes ; v3 : cours écrits dans le cahier de textes
-            # -> on reparcourt tout depuis la rentrée (les pièces jointes déjà vues sont sautées)
-            self.data.update({"weeks_done": [], "version": 3})
+        if self.data.get("version", 1) < 4:
+            # v2 : toutes les pièces jointes ; v3 : cours écrits dans le cahier de textes ;
+            # v4 : images -> on reparcourt tout depuis la rentrée (les PDF déjà vus sont sautés,
+            # les pièces jointes « pas un PDF » sont réexaminées car ce sont souvent des images)
+            seen = self.data.get("seen", {})
+            for k in [k for k, v in seen.items() if v.get("status") == "pas un PDF"]:
+                del seen[k]
+            self.data.update({"weeks_done": [], "version": 4})
 
     def save(self) -> None:
         with self._lock:
@@ -145,23 +149,29 @@ class CourseLibrary:
         return self.root / entry["path"]
 
     def add(self, *, subject: str, date: dt.date, name: str, content: bytes,
-            context: str = "", source: str = "cours") -> bool:
+            context: str = "", source: str = "cours", kind: str = "pdf", ext: str = ".pdf",
+            extra: dict | None = None) -> bool:
         key = hashlib.sha1(content).hexdigest()[:16]
         if key in self.data["files"]:
             return False
         safe = re.sub(r"[^\w.\-]+", "_", name, flags=re.UNICODE).strip("_") or "cours"
-        if not safe.lower().endswith(".pdf"):
-            safe += ".pdf"
+        if not safe.lower().endswith(ext):
+            safe += ext
         rel = f"{_slug(subject)}/{date.isoformat()}_{safe}"
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
         self.data["files"][key] = {
             "key": key, "subject": subject, "date": date.isoformat(), "name": name,
-            "path": rel, "context": context, "source": source, "added_at": _now(),
-            "summary": None, "summarized_at": None, "error": None,
+            "path": rel, "context": context, "source": source, "kind": kind, "added_at": _now(),
+            "summary": None, "summarized_at": None, "error": None, **(extra or {}),
         }
         return True
+
+    def photos_for(self, test_key: str) -> list[dict]:
+        """Photos de cours prises au téléphone pour une interro."""
+        return sorted((f for f in self.data["files"].values() if f.get("test_key") == test_key),
+                      key=lambda f: f["added_at"])
 
     def add_text(self, *, subject: str, date: dt.date, title: str, text: str, context: str = "") -> bool:
         """Cours écrit directement dans le cahier de textes (pas de PDF)."""
@@ -248,6 +258,36 @@ def _written_contents(item: dict) -> list[tuple[str, str]]:
     return out
 
 
+IMAGE_TYPES = {b"\xff\xd8\xff": ".jpg", b"\x89PNG": ".png", b"GIF8": ".gif"}
+
+
+def image_ext(data: bytes) -> str | None:
+    """Extension d'une image reconnue à son contenu (JPEG, PNG, GIF, WebP), sinon None."""
+    for magic, ext in IMAGE_TYPES.items():
+        if data.startswith(magic):
+            return ext
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def _shrink(content: bytes, ext: str, max_side: int = 2000) -> tuple[bytes, str]:
+    """Photo de téléphone (souvent 4000 px, plusieurs Mo) -> JPEG de 2000 px au plus, bien orienté."""
+    try:
+        from PIL import Image, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(content)))
+        if max(img.size) <= max_side and len(content) < 1_500_000:
+            return content, ext
+        img.thumbnail((max_side, max_side))
+        out = io.BytesIO()
+        img.convert("RGB").save(out, "JPEG", quality=85)
+        return out.getvalue(), ".jpg"
+    except Exception as exc:
+        log.warning("Photo non réduite : %s", exc)
+        return content, ext
+
+
 def _parse_date(value: Any) -> dt.date | None:
     from pronotepy.dataClasses import Util
 
@@ -309,7 +349,7 @@ def harvest_courses(client: Any, library: CourseLibrary, today: dt.date, days: i
         nonlocal added
         name = str(getattr(att, "name", "") or "")
         att_id = f"{getattr(att, 'id', '')}|{name}"
-        if seen.get(att_id, {}).get("status") in ("pdf", "pas un PDF", "lien"):
+        if seen.get(att_id, {}).get("status") in ("pdf", "image", "pas un PDF", "lien"):
             return
         record = {"name": name, "subject": subject, "date": date.isoformat(), "source": source}
         if not _looks_pdf(att):
@@ -320,6 +360,12 @@ def harvest_courses(client: Any, library: CourseLibrary, today: dt.date, days: i
         except Exception as exc:
             log.warning("Pièce jointe %s non téléchargée : %s", name, exc)
             seen[att_id] = {**record, "status": f"erreur : {exc}"[:200]}
+            return
+        ext = image_ext(data or b"")
+        if data and ext:
+            seen[att_id] = {**record, "status": "image"}
+            added += library.add(subject=subject, date=date, name=name, content=data,
+                                 context=context, source=source, kind="image", ext=ext)
             return
         if not data or data[:4] != b"%PDF":
             seen[att_id] = {**record, "status": "pas un PDF"}
@@ -477,15 +523,22 @@ class RevisionService:
         done = 0
         for entry in self.library.pending()[: self.settings.ai_max_per_run]:
             path = self.library.path_of(entry)
-            text = path.read_text(encoding="utf-8") if entry.get("kind") == "texte" else pdf_text(path)
-            scanned = entry.get("kind") != "texte" and len(text) < 200
-            body = (f"\nLe texte n'a pas pu être extrait : lis le fichier « {path.name} » du dossier courant."
-                    if scanned else f"\n--- COURS ---\n{text[:MAX_PDF_TEXT]}\n--- FIN DU COURS ---")
+            kind = entry.get("kind") or "pdf"
+            image = kind in ("image", "photo")
+            text = path.read_text(encoding="utf-8") if kind == "texte" else "" if image else pdf_text(path)
+            scanned = image or (kind == "pdf" and len(text) < 200)
+            if image:
+                body = (f"\nLe cours est une image ({'photo prise au téléphone' if kind == 'photo' else 'pièce jointe'}) : "
+                        f"lis le fichier « {path.name} » du dossier courant (texte, schémas, cartes, frises).")
+            elif scanned:
+                body = f"\nLe texte n'a pas pu être extrait : lis le fichier « {path.name} » du dossier courant."
+            else:
+                body = f"\n--- COURS ---\n{text[:MAX_PDF_TEXT]}\n--- FIN DU COURS ---"
             prompt = SUMMARY_PROMPT.format(
                 name=self.child.display_name, level=self.settings.revision_level,
                 subject=entry["subject"], date=_fr_date(entry["date"]),
-                file=(f"écrit par le professeur dans le cahier de textes : « {entry['name']} »" if entry.get("kind") == "texte"
-                      else f"fichier « {entry['name']} »"),
+                file=(f"écrit par le professeur dans le cahier de textes : « {entry['name']} »" if kind == "texte"
+                      else f"photo « {entry['name']} »" if kind == "photo" else f"fichier « {entry['name']} »"),
                 context=f"\nCahier de textes : {entry['context']}" if entry.get("context") else "",
                 body=body,
             )
@@ -517,9 +570,14 @@ class RevisionService:
                 self._save_tests(state)
 
     def generate_questions(self, test: dict) -> str:
-        courses = [f for f in self.library.for_subject(test["subject"]) if f["summary"]][:8]
+        photos = [f for f in self.library.photos_for(test["key"]) if f["summary"]]
+        photo_keys = {f["key"] for f in photos}
+        courses = photos + [f for f in self.library.for_subject(test["subject"])
+                            if f["summary"] and f["key"] not in photo_keys][:8]
         if courses:
-            summaries = "\n\n".join(f"### Cours du {_fr_date(f['date'])} — {f['name']}\n{f['summary']}" for f in courses)
+            summaries = "\n\n".join(
+                (f"### Photo du cours ajoutée par le parent pour cette interro — {f['name']}" if f.get("kind") == "photo"
+                 else f"### Cours du {_fr_date(f['date'])} — {f['name']}") + f"\n{f['summary']}" for f in courses)
         else:
             summaries = ("(Aucun cours PDF disponible pour cette matière : appuie-toi sur la description "
                          "de l'interro et sur le programme habituel de ce niveau, en le signalant.)")
@@ -545,6 +603,20 @@ class RevisionService:
         except Exception:
             log.exception("Notification des questions impossible")
         return text
+
+    def add_photo(self, test: dict, name: str, content: bytes) -> dict:
+        """Photo d'un cours prise au téléphone, rattachée à une interro."""
+        ext = image_ext(content)
+        if not ext:
+            raise ValueError("Ce fichier n'est pas une image JPEG, PNG, GIF ou WebP")
+        content, ext = _shrink(content, ext)
+        n = len(self.library.photos_for(test["key"])) + 1
+        label = f"Photo {n} — {name}" if name else f"Photo {n}"
+        key = hashlib.sha1(content).hexdigest()[:16]
+        self.library.add(subject=test["subject"], date=dt.date.fromisoformat(test["date"]), name=label, content=content,
+                         source="photo", kind="photo", ext=ext, extra={"test_key": test["key"]})
+        self.library.save()
+        return self.library.get(key)
 
     def _link(self) -> str:
         base = self.settings.public_url

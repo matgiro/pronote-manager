@@ -66,7 +66,7 @@
       {% for f in files %}
       <details>
         <summary>{{ f.date | fr_date }} · {{ f.name }}</summary>
-        <p><a href="/revision/{{ child.id }}/pdf/{{ f.key }}" target="_blank">{{ "Lire le cours écrit" if f.kind == "texte" else "Ouvrir le PDF" }}</a>{% if f.context %} <span class="muted">— {{ f.context }}</span>{% endif %}</p>
+        <p><a href="/revision/{{ child.id }}/pdf/{{ f.key }}" target="_blank">{{ "Lire le cours écrit" if f.kind == "texte" else "Voir l'image" if f.kind in ("image", "photo") else "Ouvrir le PDF" }}</a>{% if f.context %} <span class="muted">— {{ f.context }}</span>{% endif %}</p>
         {% if f.summary %}<div class="md">{{ f.summary | markdown }}</div>
         {% elif f.error %}<div class="error">Résumé impossible : {{ f.error }}</div>
         {% else %}<div class="muted">Résumé à venir.</div>{% endif %}

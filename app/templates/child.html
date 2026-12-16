@@ -128,6 +128,12 @@
             <li><span class="{{ 'ok' if t.summaries else 'no' }}">{{ "✓" if t.summaries else "○" }}</span> {{ "Fiche de révision prête" if t.summaries else "Fiche pas encore faite" }}</li>
             <li><span class="{{ 'ok' if t.questions else 'no' }}">{{ "✓" if t.questions else "○" }}</span> {{ "Questions d'entraînement prêtes" if t.questions else "Questions préparées automatiquement quelques jours avant" }}</li>
           </ul>
+          {% if t.photos %}<div class="photos">{% for f in t.photos %}<a href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener"><img src="/revision/{{ c.id }}/pdf/{{ f.key }}" alt="{{ f.name }}" loading="lazy"></a>{% endfor %}</div>{% endif %}
+          <form class="snap" method="post" enctype="multipart/form-data" action="/revision/{{ c.id }}/photo?key={{ t.key | urlencode }}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}">
+            <label class="btnv light">📷 Ajouter une photo du cours
+              <input type="file" name="photos" accept="image/*" capture="environment" multiple hidden onchange="this.form.submit(); this.closest('label').textContent = 'Envoi en cours…'">
+            </label>
+          </form>
           {% if t.questions_error %}<p class="error">Questions non générées : {{ t.questions_error }}</p>{% endif %}
           {% if t.summaries %}<details class="course"><summary><span class="btnv light">📖 Lire la fiche</span></summary>
             {% for f in t.files if f.summary %}<div class="who">{{ f.date | frdt }} · {{ f.name }}</div><div class="md">{{ f.summary | markdown }}</div>{% endfor %}
@@ -150,6 +156,7 @@
             <details class="course" style="margin-left:.6rem">
               <summary><span>{{ f.date | frdt }} · {{ f.name }}</span></summary>
               {% if f.kind == "texte" %}<details><summary class="pj" style="display:inline-block">📝 Cours écrit par le prof</summary><div class="x" style="white-space:pre-wrap">{{ f.text }}</div></details>
+              {% elif f.kind in ("image", "photo") %}<a href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener"><img class="cimg" src="/revision/{{ c.id }}/pdf/{{ f.key }}" alt="{{ f.name }}" loading="lazy"></a>
               {% else %}<a class="pj" href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener">📄 Ouvrir le PDF</a>{% endif %}
               {% if f.summary %}<div class="md">{{ f.summary | markdown }}</div>
               {% elif f.error %}<p class="error">Résumé impossible : {{ f.error }}</p>

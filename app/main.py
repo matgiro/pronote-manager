@@ -15,7 +15,7 @@ import threading
 
 from apscheduler.schedulers.background import BackgroundScheduler
 import markdown as md
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.concurrency import run_in_threadpool
@@ -298,12 +298,13 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         out = []
         for t in tests:
             key = t.get("key") or f"{t['date']}|{norm_subject(t['subject'])}"
-            subject_files = [f for f in files if norm_subject(f["subject"]) == norm_subject(t["subject"])]
+            subject_files = [f for f in files if norm_subject(f["subject"]) == norm_subject(t["subject"])
+                             and f.get("kind") != "photo"]
             subject_files.sort(key=lambda f: f["date"], reverse=True)
             out.append({**t, "key": key, "subject_name": daily.pretty_subject(t["subject"]),
                         "courses": len(subject_files), "files": subject_files[:5],
                         "summaries": sum(1 for f in subject_files if f.get("summary")),
-                        "questions": rev.questions_text(key),
+                        "questions": rev.questions_text(key), "photos": rev.library.photos_for(key),
                         "questions_error": (state.get(key) or {}).get("questions_error")})
         return out
 
@@ -554,9 +555,44 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         entry = rev.library.get(key)
         if entry is None:
             raise HTTPException(404)
+        path = rev.library.path_of(entry)
         if entry.get("kind") == "texte":
-            return PlainTextResponse(rev.library.path_of(entry).read_text(encoding="utf-8"))
-        return FileResponse(rev.library.path_of(entry), media_type="application/pdf", filename=entry["name"])
+            return PlainTextResponse(path.read_text(encoding="utf-8"))
+        if entry.get("kind") in ("image", "photo"):
+            media = {".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}
+            return FileResponse(path, media_type=media.get(path.suffix.lower(), "application/octet-stream"))
+        return FileResponse(path, media_type="application/pdf", filename=entry["name"])
+
+    @app.post("/revision/{child_id}/photo")
+    async def revision_photo(child_id: str, key: str, photos: list[UploadFile], back: str = ""):
+        """Photos d'un cours prises au téléphone, ajoutées à la préparation d'une interro."""
+        rev = _rev(child_id)
+        test = next((t for t in _tests(child_id) if t["key"] == key), None)
+        if test is None:
+            raise HTTPException(404, "Interro inconnue")
+        added = 0
+        for upload in photos:
+            content = await upload.read()
+            if not content:
+                continue
+            try:
+                rev.add_photo(test, Path(upload.filename or "").stem, content)
+                added += 1
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+
+        def job():
+            with rev.lock:
+                try:
+                    rev.summarize_pending()
+                    rev.generate_questions(test)
+                except Exception:
+                    log.exception("Préparation impossible après l'ajout de photos pour %s", key)
+
+        if added:
+            service.run(job, background=background)
+        target = back if back.startswith("/") and not back.startswith("//") else f"/revision/{child_id}"
+        return RedirectResponse(target, status_code=303)
 
     @app.post("/revision/{child_id}/process")
     def revision_process(child_id: str):

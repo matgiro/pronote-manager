@@ -175,3 +175,63 @@ def test_revision_page(settings, monkeypatch):
         assert pdf.status_code == 200 and pdf.content == PDF
         assert client.get("/revision/lycee").status_code == 404
         assert "Interros à venir" in client.get("/summary").text
+
+
+def _jpeg(size=(40, 30)) -> bytes:
+    import io
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", size, (200, 30, 30)).save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_images_from_courses(tmp_path):
+    """Les images jointes au cahier de textes (schémas, cartes…) sont des supports de cours."""
+    client = FakeClient(TODAY)
+    client.get_week = lambda d: 1
+    item = raw_item("HISTOIRE-GEOGRAPHIE", "10/12/2026 14:00:00", [("Carte de l'Europe", [("carte", 1)])])
+    lib = CourseLibrary(tmp_path, "college")
+    lib.data["seen"] = {"carte|carte": {"status": "pas un PDF"}}  # déjà vue avant la v4
+    lib.data["version"] = 3
+    lib.save()
+    lib = CourseLibrary(tmp_path, "college")  # passage en v4 : l'image est réexaminée
+    assert "carte|carte" not in lib.data["seen"]
+    added = harvest_courses(client, lib, TODAY, 7, week_items=lambda c, w: [item],
+                            make_attachment=lambda c, raw: NS(id=raw["N"], name=raw["L"], type=1, url=""),
+                            download=lambda c, att: _jpeg() if att.name == "carte" else PDF)
+    entry = next(f for f in lib.for_subject("Histoire-géographie"))
+    assert added >= 1 and entry["kind"] == "image" and entry["path"].endswith(".jpg")
+
+
+def test_photo_for_test(settings):
+    """Photo d'un cours prise au téléphone : résumée en lisant l'image, puis utilisée pour l'interro."""
+    calls = []
+
+    def ask(prompt, **kw):
+        calls.append((prompt, kw))
+        return "## Fiche photo\n- Bastille" if "fiche de révision" in prompt else "## Interro blanche"
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()),
+                     start_scheduler=False, ask=ask, background=False)
+    with TestClient(app) as client:
+        client.post("/refresh")
+        rev = app.state.service.revision["college"]
+        test = client.get("/api/data").json()["children"]["college"]["tests"][0]
+        page = client.get("/enfant/college").text
+        assert "Ajouter une photo du cours" in page and 'capture="environment"' in page
+        calls.clear()
+        big = _jpeg((3000, 2000))
+        res = client.post(f"/revision/college/photo?key={test['key']}&back=/enfant/college%23co",
+                          files=[("photos", ("IMG_1.jpg", big, "image/jpeg"))], follow_redirects=False)
+        assert res.status_code == 303 and res.headers["location"] == "/enfant/college#co"
+        photo = rev.library.photos_for(test["key"])[0]
+        assert photo["kind"] == "photo" and photo["summary"].startswith("## Fiche photo")
+        assert len(rev.library.path_of(photo).read_bytes()) < len(big)  # réduite
+        summary_call = next(kw for p, kw in calls if "fiche de révision" in p)
+        assert summary_call["allow_read"] is True
+        assert "Photo du cours ajoutée par le parent" in calls[-1][0]
+        assert client.get(f"/revision/college/pdf/{photo['key']}").headers["content-type"] == "image/jpeg"
+        assert 'class="photos"' in client.get("/enfant/college").text
+        bad = client.post(f"/revision/college/photo?key={test['key']}", files=[("photos", ("x.txt", b"hello", "text/plain"))])
+        assert bad.status_code == 400
