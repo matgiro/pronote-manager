@@ -8,3 +8,39 @@
   {% for t in tabs %}<a href="{{ t.href }}" class="{{ t.color or '' }} {{ 'on' if t.active }}">{{ t.label }}</a>{% endfor %}
   <a href="/settings" class="gear" title="Réglages">⚙</a>
 </nav>
+<div id="activity" class="activity" hidden aria-live="polite"></div>
+<script>
+(function () {
+  const box = document.getElementById("activity");
+  let seenId = null, wasBusy = false;
+  const dur = (s) => s < 60 ? s + " s" : Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0");
+  const esc = (t) => String(t || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  async function poll() {
+    let st;
+    try { st = await (await fetch("/api/activity")).json(); } catch (e) { return setTimeout(poll, 10000); }
+    if (seenId === null) seenId = st.last_id;
+    const fresh = st.recent.filter((r) => r.id > seenId);
+    let html = "";
+    if (st.running.length) {
+      html += '<div class="act-h">⏳ ' + st.running.length + " tâche" + (st.running.length > 1 ? "s" : "") + " en cours</div>";
+      for (const t of st.running) {
+        const pct = t.total ? Math.round(100 * Math.min(t.done, t.total) / t.total) : null;
+        html += '<div class="act-t ' + (t.waiting ? "wait" : "") + '"><div class="act-l"><b>' + esc(t.label) + "</b>"
+          + (t.total ? ' <span class="who">étape ' + Math.min(t.done + 1, t.total) + "/" + t.total + "</span>" : "")
+          + '<span class="who" style="margin-left:auto">' + dur(t.seconds) + "</span></div>"
+          + (t.detail ? '<div class="who">' + (t.waiting ? "⏸ " : "") + esc(t.detail) + "</div>" : "")
+          + '<div class="act-bar"><i class="' + (pct === null ? "indet" : "") + '" style="width:' + (pct === null ? 35 : Math.max(pct, 4)) + '%"></i></div></div>';
+      }
+    }
+    for (const r of fresh) {
+      html += '<div class="act-t ' + (r.error ? "err" : "ok") + '"><b>' + (r.error ? "⚠ " : "✓ ") + esc(r.label) + "</b>"
+        + (r.error ? '<div class="who">' + esc(r.error) + "</div>" : ' <span class="who">terminé en ' + dur(r.seconds) + "</span>") + "</div>";
+    }
+    if (fresh.length && !st.running.length) html += '<a class="act-reload" href="">↻ Recharger la page pour voir les résultats</a>';
+    box.innerHTML = html; box.hidden = !html;
+    wasBusy = st.running.length > 0;
+    setTimeout(poll, wasBusy ? 2500 : 15000);
+  }
+  poll();
+})();
+</script>

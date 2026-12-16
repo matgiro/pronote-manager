@@ -271,3 +271,29 @@ def test_fiche_like_matthieu_model(settings):
         assert "Les 1 définition du cours" in page and "Défi" in page and "<b>8 sur 8</b>" in page
         assert "3 pouvoirs" in page and page.count('class="box"') == 1  # encadré vide ignoré
         assert "📖 Lire la fiche" in client.get("/enfant/college").text
+
+
+def test_activity_progress(settings):
+    """Les tâches de fond s'affichent : en cours avec leur étape, puis terminées."""
+    from app.activity import TRACKER
+
+    seen = []
+
+    def ask(prompt, **kw):
+        if "Fais LA fiche" in prompt:
+            seen.append(TRACKER.snapshot()["running"])
+            return FICHE
+        return "## Fiche\n- point" if "fiche de révision" in prompt else "## Interro blanche"
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()),
+                     start_scheduler=False, ask=ask, background=False)
+    with TestClient(app) as client:
+        client.post("/refresh")
+        labels = [r["label"] for r in client.get("/api/activity").json()["recent"]]
+        assert "Récupération Pronote" in labels and "Révisions de Lucas" in labels
+        assert any(l.startswith("Interro de Physique") for l in labels)
+        running = {t["label"]: t for t in seen[0]}
+        interro = next(t for l, t in running.items() if l.startswith("Interro de Physique"))
+        assert interro["detail"] == "Fiche de révision" and interro["total"] == 2
+        assert running["Révisions de Lucas"]["detail"] == "Fiches et interros blanches"
+        assert 'id="activity"' in client.get("/").text

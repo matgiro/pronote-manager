@@ -26,6 +26,7 @@ from markupsafe import Markup
 from . import children as children_mod, claude, daily, fetcher, qrlogin, revision
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown, section
+from .activity import TRACKER
 from .revision import RevisionService, _fr_date
 from .store import Store
 from .summary import JOURS, build_summary, notify, send_summary
@@ -91,8 +92,13 @@ class Service:
         return dt.datetime.now(self.tz).date()
 
     def refresh(self, background: bool = True) -> None:
+        with TRACKER.task("Récupération Pronote", total=len(self.settings.children)) as task:
+            self._refresh(task, background)
+
+    def _refresh(self, task, background: bool) -> None:
         for child in self.settings.children:
             rev = self.revision.get(child.id)
+            task.step(child.first_name or child.display_name)
             try:
                 data = fetcher.fetch_child(
                     child, self.settings, today=self.today(), client_factory=self.client_factory,
@@ -120,6 +126,10 @@ class Service:
 
     def summarize_day(self) -> None:
         """Résumé Claude des messages reçus hier et aujourd'hui par chaque enfant."""
+        with TRACKER.task("Résumé des messages") as task:
+            self._summarize_day(task)
+
+    def _summarize_day(self, task) -> None:
         today = self.today()
         snap = self.store.snapshot()
         cfg = None
@@ -141,6 +151,7 @@ class Service:
                     self.store.set_daily(child.id, {**cached, **info, "status": "ok"})
                     continue
                 self.store.set_daily(child.id, {**info, "status": "pending"})
+                task.step(f"{child.first_name or child.display_name} · {"aujourd’hui" if day == today else "hier"}")
                 try:
                     text = self.ask(prompt, cfg, daily.SYSTEM)
                 except Exception as exc:
@@ -442,6 +453,11 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         out["details"] = details
         return out
 
+    @app.get("/api/activity")
+    def activity():
+        """Tâches de fond en cours, en attente et terminées depuis peu."""
+        return TRACKER.snapshot()
+
     @app.get("/api/daily/status")
     def daily_status():
         snap = service.store.snapshot()
@@ -635,12 +651,13 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                 raise HTTPException(400, str(exc))
 
         def job():
-            with rev.lock:
-                try:
-                    rev.summarize_pending()
-                    rev.prepare(test)
-                except Exception:
-                    log.exception("Préparation impossible après l'ajout de photos pour %s", key)
+            def work():
+                rev.summarize_pending()
+                rev.prepare(test)
+            try:
+                rev.run_locked(f"Photos du cours ({rev.child.display_name})", work)
+            except Exception:
+                log.exception("Préparation impossible après l'ajout de photos pour %s", key)
 
         if added:
             service.run(job, background=background)
@@ -661,11 +678,10 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             raise HTTPException(404, "Interro inconnue")
 
         def job():
-            with rev.lock:
-                try:
-                    rev.prepare(test)
-                except Exception:
-                    log.exception("Questions impossibles pour %s", key)
+            try:
+                rev.run_locked(f"Préparer maintenant ({rev.child.display_name})", lambda: rev.prepare(test))
+            except Exception:
+                log.exception("Questions impossibles pour %s", key)
 
         service.run(job, background=background)
         target = back if back.startswith("/") and not back.startswith("//") else f"/revision/{child_id}"

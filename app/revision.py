@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import ai
+from .activity import TRACKER
 from .config import Child, Settings
 
 log = logging.getLogger(__name__)
@@ -576,14 +577,18 @@ class RevisionService:
 
     def prepare(self, test: dict) -> None:
         """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions."""
-        try:
-            self.generate_fiche(test)
-        except Exception as exc:
-            log.warning("Fiche impossible pour %s : %s", test["key"], exc)
-            state = self.tests_state()
-            state.setdefault(test["key"], {})["fiche_error"] = str(exc)
-            self._save_tests(state)
-        self.generate_questions(test)
+        subject = test["subject"].split(">")[-1].strip().capitalize()
+        with TRACKER.task(f"Interro de {subject} ({self.child.display_name})", total=2) as t:
+            t.step("Fiche de révision")
+            try:
+                self.generate_fiche(test)
+            except Exception as exc:
+                log.warning("Fiche impossible pour %s : %s", test["key"], exc)
+                state = self.tests_state()
+                state.setdefault(test["key"], {})["fiche_error"] = str(exc)
+                self._save_tests(state)
+            t.step("Interro blanche")
+            self.generate_questions(test)
 
     def questions_text(self, key: str) -> str | None:
         path = self.questions_dir / f"{_slug(key)}.md"
@@ -595,14 +600,30 @@ class RevisionService:
             log.info("Préparation des révisions déjà en cours pour %s", self.child.id)
             return
         try:
-            self._notify_new_tests(tests, today)
-            if ai.available(self.settings.data_dir) or self.ask is not ai.ask_claude:
-                self.summarize_pending()
-                self._prepare_questions(tests, today)
-            else:
-                log.info("Claude non configuré : pas de résumé ni de questions")
+            with TRACKER.task(f"Révisions de {self.child.display_name}", total=3) as t:
+                t.step("Interros à venir")
+                self._notify_new_tests(tests, today)
+                if ai.available(self.settings.data_dir) or self.ask is not ai.ask_claude:
+                    t.step("Résumés des nouveaux cours")
+                    self.summarize_pending()
+                    t.step("Fiches et interros blanches")
+                    self._prepare_questions(tests, today)
+                else:
+                    log.info("Claude non configuré : pas de résumé ni de questions")
         finally:
             self.lock.release()
+
+    def run_locked(self, label: str, fn: Callable[[], Any]) -> None:
+        """Lance une préparation demandée depuis l'appli, après celle en cours s'il y en a une."""
+        with TRACKER.task(label) as t:
+            if not self.lock.acquire(blocking=False):
+                t.wait(f"En attente : une autre préparation est en cours pour {self.child.display_name}")
+                self.lock.acquire()
+            try:
+                t.run("En cours")
+                fn()
+            finally:
+                self.lock.release()
 
     def _notify_new_tests(self, tests: list[dict], today: dt.date) -> None:
         state = self.tests_state()
@@ -624,8 +645,16 @@ class RevisionService:
         self._save_tests(state)
 
     def summarize_pending(self) -> int:
+        todo = self.library.pending()[: self.settings.ai_max_per_run]
+        if not todo:
+            return 0
+        with TRACKER.task(f"Résumés des cours de {self.child.display_name}", total=len(todo)) as task:
+            return self._summarize(todo, task)
+
+    def _summarize(self, todo: list[dict], task) -> int:
         done = 0
-        for entry in self.library.pending()[: self.settings.ai_max_per_run]:
+        for i, entry in enumerate(todo, 1):
+            task.step(f"{entry['subject'].split('>')[-1].strip().capitalize()} · « {entry['name']} » ({i}/{len(todo)})")
             path = self.library.path_of(entry)
             kind = entry.get("kind") or "pdf"
             image = kind in ("image", "photo")
