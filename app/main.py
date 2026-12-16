@@ -253,7 +253,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         yesterday = daily.previous_day(today)
         view.update({
             "fetched_at": data.get("fetched_at"),
-            "school": data.get("school"), "class_name": data.get("class_name"),
+            "school": _pretty_name(data.get("school")), "class_name": data.get("class_name"),
             "messages": {
                 "jour": {"list": daily.day_messages(data, today), "label": "aujourd'hui",
                          "summary": service.store.daily(snap, child.id, today.isoformat())},
@@ -537,6 +537,20 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         return {"ok": True}
 
     return app
+
+
+SMALL_WORDS = {"de", "du", "des", "la", "le", "les", "et", "d", "l", "à", "au", "aux", "en"}
+
+
+def _pretty_name(text: str | None) -> str | None:
+    """« COLLEGE LE PLAN MENU » -> « Collège Le Plan Menu » (Pronote écrit souvent en majuscules)."""
+    if not text or not text.isupper():
+        return text
+    words = []
+    for i, word in enumerate(text.lower().split()):
+        word = {"college": "collège", "lycee": "lycée"}.get(word, word)
+        words.append(word if i and word in SMALL_WORDS else word[:1].upper() + word[1:])
+    return " ".join(words)
 
 
 def _week_days(today: dt.date) -> list[dict]:
