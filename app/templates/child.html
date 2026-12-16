@@ -149,7 +149,8 @@
             {% for f in s.files %}
             <details class="course" style="margin-left:.6rem">
               <summary><span>{{ f.date | frdt }} · {{ f.name }}</span></summary>
-              <a class="pj" href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener">📄 Ouvrir le PDF</a>
+              {% if f.kind == "texte" %}<details><summary class="pj" style="display:inline-block">📝 Cours écrit par le prof</summary><div class="x" style="white-space:pre-wrap">{{ f.text }}</div></details>
+              {% else %}<a class="pj" href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener">📄 Ouvrir le PDF</a>{% endif %}
               {% if f.summary %}<div class="md">{{ f.summary | markdown }}</div>
               {% elif f.error %}<p class="error">Résumé impossible : {{ f.error }}</p>
               {% else %}<p class="empty">Résumé à venir.</p>{% endif %}

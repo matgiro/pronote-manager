@@ -97,6 +97,32 @@ def test_harvest_courses(tmp_path):
     assert len(weeks) == 3 and downloads == []
 
 
+def test_written_course_text(tmp_path, settings):
+    """Le prof d'histoire n'envoie pas de PDF : il écrit le cours dans le cahier de textes."""
+    client = FakeClient(TODAY)
+    client.get_week = lambda d: 1
+    text = "<p>La Révolution française commence en 1789.</p><ul><li>Prise de la Bastille le 14 juillet</li>" \
+           "<li>Déclaration des droits de l'homme en août</li></ul>"
+    item = {"Matiere": {"V": {"L": "HISTOIRE-GEOGRAPHIE"}}, "Date": {"V": "10/12/2026 14:00:00"},
+            "listeContenus": {"V": [{"L": "La Révolution", "descriptif": {"_T": 21, "V": text}},
+                                    {"L": "Exercice", "descriptif": {"_T": 21, "V": "<p>voir livre</p>"}}]}}
+    lib = CourseLibrary(tmp_path, "college")
+    added = harvest_courses(client, lib, TODAY, 7, week_items=lambda c, w: [item], make_attachment=None, download=None)
+    assert added == 2  # le cours d'histoire + la fiche jointe au devoir de maths ; « voir livre » est trop court
+    assert len(lib.for_subject("Histoire-géographie")) == 1
+    entry = lib.for_subject("Histoire-géographie")[0]
+    assert entry["kind"] == "texte" and entry["name"] == "La Révolution"
+    assert "Prise de la Bastille" in lib.path_of(entry).read_text(encoding="utf-8")
+    assert harvest_courses(client, lib, TODAY, 7, week_items=lambda c, w: [item]) == 0  # pas de doublon
+
+    prompts = []
+    rev = RevisionService(settings, settings.children[1], lambda t, x: None,
+                          ask=lambda prompt, **kw: prompts.append(prompt) or "## Fiche")
+    rev.library = lib
+    assert rev.summarize_pending() == 2
+    assert any("Prise de la Bastille" in p for p in prompts), prompts
+
+
 def test_process_summaries_questions_and_notifications(settings, monkeypatch):
     monkeypatch.setattr(revision, "pdf_text", lambda p: "Une suite arithmétique… " * 20)
     calls, sent = [], []

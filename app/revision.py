@@ -126,9 +126,10 @@ class CourseLibrary:
         self.index_path = self.root / "index.json"
         self._lock = threading.Lock()
         self.data = _read_json(self.index_path, {"files": {}, "weeks_done": []})
-        if self.data.get("version", 1) < 2:
-            # v2 : toutes les pièces jointes, depuis la rentrée -> on reparcourt tout
-            self.data.update({"weeks_done": [], "version": 2})
+        if self.data.get("version", 1) < 3:
+            # v2 : toutes les pièces jointes ; v3 : cours écrits dans le cahier de textes
+            # -> on reparcourt tout depuis la rentrée (les pièces jointes déjà vues sont sautées)
+            self.data.update({"weeks_done": [], "version": 3})
 
     def save(self) -> None:
         with self._lock:
@@ -158,6 +159,25 @@ class CourseLibrary:
         self.data["files"][key] = {
             "key": key, "subject": subject, "date": date.isoformat(), "name": name,
             "path": rel, "context": context, "source": source, "added_at": _now(),
+            "summary": None, "summarized_at": None, "error": None,
+        }
+        return True
+
+    def add_text(self, *, subject: str, date: dt.date, title: str, text: str, context: str = "") -> bool:
+        """Cours écrit directement dans le cahier de textes (pas de PDF)."""
+        content = text.strip().encode("utf-8")
+        key = "t" + hashlib.sha1(content).hexdigest()[:15]
+        if key in self.data["files"]:
+            return False
+        name = title.strip() or "Cours"
+        safe = re.sub(r"[^\w.\-]+", "_", name, flags=re.UNICODE).strip("_")[:60] or "cours"
+        rel = f"{_slug(subject)}/{date.isoformat()}_{safe}_{key[1:7]}.md"
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        self.data["files"][key] = {
+            "key": key, "subject": subject, "date": date.isoformat(), "name": name,
+            "path": rel, "context": context, "source": "texte", "kind": "texte", "added_at": _now(),
             "summary": None, "summarized_at": None, "error": None,
         }
         return True
@@ -207,6 +227,25 @@ def _titles(item: dict) -> str:
         if isinstance(content, dict) and content.get("L"):
             titles.append(str(content["L"]))
     return " — ".join(titles)
+
+
+MIN_COURSE_TEXT = 80  # en dessous, c'est un titre ou « voir cahier », pas un cours
+
+
+def _written_contents(item: dict) -> list[tuple[str, str]]:
+    """Cours rédigés par le prof dans le cahier de textes : (titre, texte)."""
+    from .fetcher import html_to_text
+
+    out = []
+    for content in (item.get("listeContenus") or {}).get("V") or []:
+        if not isinstance(content, dict):
+            continue
+        raw = content.get("descriptif")
+        raw = raw.get("V") if isinstance(raw, dict) else raw
+        text = html_to_text(str(raw or "")).strip()
+        if len(text) >= MIN_COURSE_TEXT:
+            out.append((str(content.get("L") or "").strip(), text))
+    return out
 
 
 def _parse_date(value: Any) -> dt.date | None:
@@ -307,6 +346,9 @@ def harvest_courses(client: Any, library: CourseLibrary, today: dt.date, days: i
             subject = ((item.get("Matiere") or {}).get("V") or {}).get("L") or "Divers"
             date = _parse_date(item.get("Date")) or monday
             context = _titles(item)
+            for title, text in _written_contents(item):
+                added += library.add_text(subject=subject, date=date, title=title or f"Cours du {_fr_date(date.isoformat())}",
+                                          text=text, context=context)
             for raw in _walk_attachments(item):
                 try:
                     att = make_attachment(client, raw)
@@ -346,7 +388,7 @@ def pdf_text(path: Path) -> str:
 # --------------------------------------------------------------------------
 
 SUMMARY_PROMPT = """Tu aides {name}, élève de {level}, à réviser.
-Voici un cours de {subject} du {date} (fichier « {file} »).{context}
+Voici un cours de {subject} du {date} ({file}).{context}
 
 Fais une fiche de révision en français, en Markdown, d'une page au plus :
 - **L'essentiel** en 2 ou 3 phrases ;
@@ -435,13 +477,15 @@ class RevisionService:
         done = 0
         for entry in self.library.pending()[: self.settings.ai_max_per_run]:
             path = self.library.path_of(entry)
-            text = pdf_text(path)
-            scanned = len(text) < 200
+            text = path.read_text(encoding="utf-8") if entry.get("kind") == "texte" else pdf_text(path)
+            scanned = entry.get("kind") != "texte" and len(text) < 200
             body = (f"\nLe texte n'a pas pu être extrait : lis le fichier « {path.name} » du dossier courant."
                     if scanned else f"\n--- COURS ---\n{text[:MAX_PDF_TEXT]}\n--- FIN DU COURS ---")
             prompt = SUMMARY_PROMPT.format(
                 name=self.child.display_name, level=self.settings.revision_level,
-                subject=entry["subject"], date=_fr_date(entry["date"]), file=entry["name"],
+                subject=entry["subject"], date=_fr_date(entry["date"]),
+                file=(f"écrit par le professeur dans le cahier de textes : « {entry['name']} »" if entry.get("kind") == "texte"
+                      else f"fichier « {entry['name']} »"),
                 context=f"\nCahier de textes : {entry['context']}" if entry.get("context") else "",
                 body=body,
             )

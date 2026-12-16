@@ -313,6 +313,11 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             return None
         by_subject: dict[str, list] = {}
         for f in sorted(rev.library.files(), key=lambda f: f["date"], reverse=True):
+            if f.get("kind") == "texte":
+                try:
+                    f = {**f, "text": rev.library.path_of(f).read_text(encoding="utf-8")}
+                except OSError:
+                    f = {**f, "text": ""}
             by_subject.setdefault(f["subject"], []).append(f)
         return [{"subject": s, "subject_name": daily.pretty_subject(s), "color": daily.SUBJECT_COLORS[daily.subject_index(s)],
                  "files": fs} for s, fs in sorted(by_subject.items())]
@@ -549,6 +554,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         entry = rev.library.get(key)
         if entry is None:
             raise HTTPException(404)
+        if entry.get("kind") == "texte":
+            return PlainTextResponse(rev.library.path_of(entry).read_text(encoding="utf-8"))
         return FileResponse(rev.library.path_of(entry), media_type="application/pdf", filename=entry["name"])
 
     @app.post("/revision/{child_id}/process")
