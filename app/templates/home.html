@@ -6,15 +6,10 @@
 <title>Pronote — tableau de bord</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="dash">
 {% set back = "/" %}{% include "_top.html" %}
 <main>
-{% for c in children %}
-  <section class="card child-card">
-    <h2><a href="/enfant/{{ c.id }}">{{ c.name }}</a><a class="more" href="/enfant/{{ c.id }}">Son espace →</a></h2>
-    {% set full = false %}{% include "_cards.html" %}
-  </section>
-{% endfor %}
+{% for c in children %}{% set full = false %}{% include "_cards.html" %}{% endfor %}
 </main>
 {% include "_poll.html" %}
 </body>

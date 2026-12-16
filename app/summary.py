@@ -79,8 +79,9 @@ def build_summary(snapshot: dict[str, Any], today: dt.date) -> str:
                     if m["author"] != "Moi" and m["date"][:10] == today_iso]
         if infos or received:
             lines.append(f"  Messages du jour ({len(infos) + len(received)}) :")
-            day = (snapshot.get("daily", {}).get(child_id) or {})
-            en_bref = section(day.get("text") or "", "En bref") if day.get("date") == today_iso else ""
+            days = snapshot.get("daily", {}).get(child_id) or {}
+            day = {} if "status" in days else (days.get(today_iso) or {})
+            en_bref = section(day.get("text") or "", "En bref")
             if en_bref:
                 lines.append(f"   {_short(en_bref, 400)}")
             lines.extend(f"   - {i['title']} ({i['author']})" for i in infos)

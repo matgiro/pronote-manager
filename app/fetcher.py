@@ -192,7 +192,22 @@ def fetch_child(
         "discussions": discussions,
         "informations": informations,
         "informations_error": informations_error,
+        **_school(client),
     }
+
+
+def _school(client: Any) -> dict[str, str]:
+    """Établissement et classe de l'enfant sélectionné (affichés sous son prénom)."""
+    info = getattr(client, "_selected_child", None) or getattr(client, "info", None)
+    out = {}
+    for key, attr in (("school", "establishment"), ("class_name", "class_name")):
+        try:
+            value = getattr(info, attr, None)
+            if value:
+                out[key] = str(value)
+        except Exception:
+            pass
+    return out
 
 
 def fetch_informations(client: Any, today: dt.date, days: int, max_items: int,
