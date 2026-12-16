@@ -47,7 +47,8 @@
       {% if not c.informations_ok %}<p class="error">Les informations de l'établissement n'ont pas pu être lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
       {% for k, title in [("jour", "Aujourd'hui"), ("veille", "Hier")] %}
       <div class="daytitle">{{ title }}</div>
-      {% set items = c.messages[k].list %}
+      {% set items = c.messages[k].list %}{% set d = c.messages[k].summary %}
+      {% if items and d.text %}<div class="summary" style="background:var(--msg-soft);border-radius:12px;padding:.6rem .8rem;margin-bottom:.4rem">{{ d.text | md }}</div>{% endif %}
       {% if items %}
         {% set open_all = items | length <= 3 %}
         {% for m in items %}{% include "_message.html" %}{% endfor %}
@@ -193,8 +194,8 @@
     e.preventDefault(); show(a.dataset.go); history.replaceState(null, "", "#" + a.dataset.go);
     document.querySelector(".sections").scrollIntoView({ behavior: "smooth", block: "start" });
   }));
-  const hash = location.hash.slice(1);
-  show({ messages: "msg" }[hash] || hash);
+  const fromHash = () => { const h = location.hash.slice(1); show({ messages: "msg" }[h] || h); };
+  fromHash(); window.addEventListener("hashchange", fromHash);
   document.querySelectorAll(".days button").forEach((b) => b.addEventListener("click", () => {
     document.querySelectorAll(".days button").forEach((x) => x.classList.toggle("on", x === b));
     document.querySelectorAll(".tday").forEach((d) => { d.hidden = d.dataset.day !== b.dataset.day; });
