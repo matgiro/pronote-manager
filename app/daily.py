@@ -40,8 +40,12 @@ def day_messages(data: dict[str, Any], day: dt.date) -> list[dict[str, Any]]:
 
 
 def next_day(data: dict[str, Any], today: dt.date) -> dict[str, Any]:
-    """Horaires du prochain jour d'école : premier et dernier cours, cours annulés ou modifiés."""
-    day = next_school_day(today)
+    """Horaires du prochain jour d'école."""
+    return schedule(data, next_school_day(today))
+
+
+def schedule(data: dict[str, Any], day: dt.date) -> dict[str, Any]:
+    """Horaires d'un jour : premier et dernier cours, cours annulés ou modifiés."""
     iso = day.isoformat()
     lessons = [l for l in data.get("lessons") or [] if l["start"].startswith(iso)]
     active = [l for l in lessons if not l["canceled"]]
@@ -58,6 +62,20 @@ def next_day(data: dict[str, Any], today: dt.date) -> dict[str, Any]:
         "count": len(active),
         "changes": changes,
     }
+
+
+def default_views(now: dt.datetime) -> dict[str, str]:
+    """Ce qu'affichent les tuiles à l'ouverture : avant 8h, messages de la veille et
+    horaires du jour ; à partir de 19h, messages du jour et horaires du lendemain."""
+    if now.hour < 8:
+        return {"messages": "veille", "horaires": "jour"}
+    if now.hour >= 19:
+        return {"messages": "jour", "horaires": "demain"}
+    return {"messages": "jour", "horaires": "jour"}
+
+
+def previous_day(today: dt.date) -> dt.date:
+    return today - dt.timedelta(days=1)
 
 
 def upcoming_tests(data: dict[str, Any], today: dt.date, limit: int | None = None) -> list[dict[str, Any]]:
@@ -83,7 +101,7 @@ Fais un résumé en français, clair et court, pour un parent pressé qui le lit
 
 FORMAT = """Format attendu :
 ## En bref
-1 à 3 phrases sur ce qui compte le plus aujourd'hui.
+1 à 3 phrases sur ce qui compte le plus.
 ## À faire
 - une ligne par action pour le parent ou l'enfant (répondre, signer, payer, apporter…), avec l'échéance. Écris « Rien à faire. » s'il n'y a rien.
 ## Message par message
@@ -100,7 +118,8 @@ def messages_text(messages: list[dict[str, Any]]) -> str:
     return "\n\n".join(blocks)
 
 
-def prompt(child_name: str, messages: list[dict[str, Any]], day_label: str) -> str:
+def prompt(child_name: str, messages: list[dict[str, Any]], day_label: str, yesterday: bool = False) -> str:
+    when = "hier" if yesterday else "aujourd'hui"
     return (f"Date du jour : {day_label}\nEnfant : {child_name}\n"
-            f"Messages Pronote reçus aujourd'hui ({len(messages)}) :\n\n"
+            f"Messages Pronote reçus {when} ({len(messages)}) :\n\n"
             f"{messages_text(messages)}\n\n{FORMAT}")

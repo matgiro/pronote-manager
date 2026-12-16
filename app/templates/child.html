@@ -6,29 +6,28 @@
 <title>Pronote — {{ c.name }}</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="dash">
 {% set back = "/enfant/" ~ c.id %}{% set child_id = c.id %}{% include "_top.html" %}
 <main class="one">
-  <section class="card">
-    <h2>{{ c.name }}{% if c.fetched_at %}<span class="date">récupéré à {{ c.fetched_at[11:16].replace(":", "h") }}</span>{% endif %}</h2>
-    {% set full = true %}{% include "_cards.html" %}
-    {% if c.revision %}<p><a href="/revision/{{ c.id }}">Cours, résumés et questions de révision →</a></p>{% endif %}
-  </section>
+  {% set full = true %}{% include "_cards.html" %}
 
   {% if not c.missing %}
   <section class="card" id="messages">
-    <h2>Messages du jour</h2>
-    {% if c.today_messages %}
-      {% set open_all = c.today_messages | length <= 3 %}
-      {% for m in c.today_messages %}{% include "_message.html" %}{% endfor %}
-    {% else %}<p class="empty">Aucun message reçu aujourd'hui.</p>{% endif %}
-    {% if not c.informations_ok %}<p class="error">Les informations de l'établissement n'ont pas pu être lues : {{ c.informations_error or "erreur inconnue" }}</p>
-    {% else %}<p class="help">{{ c.informations_count }} information(s) Pronote sur les derniers jours.</p>{% endif %}
+    <h2>Détail des messages</h2>
+    {% if not c.informations_ok %}<p class="error">Les informations de l'établissement n'ont pas pu être lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
+    {% for k, title in [("jour", "Aujourd'hui"), ("veille", "Hier")] %}
+    <h3>{{ title }}</h3>
+    {% set items = c.messages[k].list %}
+    {% if items %}
+      {% set open_all = items | length <= 3 %}
+      {% for m in items %}{% include "_message.html" %}{% endfor %}
+    {% else %}<p class="empty">Rien reçu.</p>{% endif %}
+    {% endfor %}
 
     <h3>Jours précédents</h3>
-    {% if c.recent_messages %}
+    {% if c.older_messages %}
       {% set open_all = false %}
-      {% for m in c.recent_messages %}{% include "_message.html" %}{% endfor %}
+      {% for m in c.older_messages %}{% include "_message.html" %}{% endfor %}
     {% else %}<p class="empty">Rien d'autre ces derniers jours.</p>{% endif %}
   </section>
 

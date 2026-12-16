@@ -106,36 +106,37 @@ class Service:
         self.summarize_discussions()
 
     def summarize_day(self) -> None:
-        """Résumé Claude des messages reçus aujourd'hui par chaque enfant."""
+        """Résumé Claude des messages reçus hier et aujourd'hui par chaque enfant."""
         today = self.today()
         snap = self.store.snapshot()
         cfg = None
-        for child in self.settings.children:
-            data = snap["children"].get(child.id)
-            if not data:
-                continue
-            messages = daily.day_messages(data, today)
-            info = {"date": today.isoformat(), "count": len(messages)}
-            if not messages:
-                self.store.set_daily(child.id, {**info, "status": "empty"})
-                continue
-            cfg = cfg or self.claude.config()
-            prompt = daily.prompt(child.display_name, messages, _fr_long_date(today))
-            key = claude.SummaryCache.key(prompt, cfg)
-            cached = self.summaries.get(key)
-            if cached:
-                self.store.set_daily(child.id, {**cached, **info, "status": "ok"})
-                continue
-            self.store.set_daily(child.id, {**info, "status": "pending"})
-            try:
-                text = self.ask(prompt, cfg, daily.SYSTEM)
-            except Exception as exc:
-                log.warning("Résumé du jour impossible pour %s : %s", child.id, exc)
-                self.store.set_daily(child.id, {**info, "status": "error", "error": str(exc)})
-                continue
-            value = {"text": text, "at": _now_iso(self.tz)}
-            self.summaries.put(key, value)
-            self.store.set_daily(child.id, {**value, **info, "status": "ok"})
+        for day in (today, daily.previous_day(today)):
+            for child in self.settings.children:
+                data = snap["children"].get(child.id)
+                if not data:
+                    continue
+                messages = daily.day_messages(data, day)
+                info = {"date": day.isoformat(), "count": len(messages)}
+                if not messages:
+                    self.store.set_daily(child.id, {**info, "status": "empty"})
+                    continue
+                cfg = cfg or self.claude.config()
+                prompt = daily.prompt(child.display_name, messages, _fr_long_date(today), yesterday=day != today)
+                key = claude.SummaryCache.key(prompt, cfg)
+                cached = self.summaries.get(key)
+                if cached:
+                    self.store.set_daily(child.id, {**cached, **info, "status": "ok"})
+                    continue
+                self.store.set_daily(child.id, {**info, "status": "pending"})
+                try:
+                    text = self.ask(prompt, cfg, daily.SYSTEM)
+                except Exception as exc:
+                    log.warning("Résumé des messages impossible pour %s (%s) : %s", child.id, day, exc)
+                    self.store.set_daily(child.id, {**info, "status": "error", "error": str(exc)})
+                    continue
+                value = {"text": text, "at": _now_iso(self.tz)}
+                self.summaries.put(key, value)
+                self.store.set_daily(child.id, {**value, **info, "status": "ok"})
 
     @staticmethod
     def run(fn, *args, background: bool = True) -> None:
@@ -236,32 +237,39 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     app.state.service = service
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
+    COLORS = ["clara", "lucas", "c3", "c4"]  # couleur de chaque enfant, dans l'ordre de la configuration
+
     def _child_view(snap: dict, child, today: dt.date, full: bool = False) -> dict:
         data = snap["children"].get(child.id)
-        summary = (snap.get("daily") or {}).get(child.id) or {}
-        if summary.get("date") != today.isoformat():
-            summary = {}
+        index = next(i for i, c in enumerate(settings.children) if c.id == child.id)
         view = {
             "id": child.id, "name": child.first_name or child.display_name, "missing": data is None,
             "error": (snap.get("errors") or {}).get(child.id), "revision": child.id in service.revision,
-            "daily": summary,
+            "color": COLORS[index % len(COLORS)],
+            "defaults": daily.default_views(dt.datetime.now(service.tz)),
         }
         if data is None:
             return view
+        yesterday = daily.previous_day(today)
         view.update({
             "fetched_at": data.get("fetched_at"),
-            "today_messages": daily.day_messages(data, today),
+            "school": _pretty_name(data.get("school")), "class_name": data.get("class_name"),
+            "messages": {
+                "jour": {"list": daily.day_messages(data, today), "label": "aujourd'hui",
+                         "summary": service.store.daily(snap, child.id, today.isoformat())},
+                "veille": {"list": daily.day_messages(data, yesterday), "label": "hier",
+                           "summary": service.store.daily(snap, child.id, yesterday.isoformat())},
+            },
+            "horaires": {"jour": daily.schedule(data, today), "demain": daily.next_day(data, today)},
             "tests": daily.upcoming_tests(data, today, None if full else 4),
-            "next_day": daily.next_day(data, today),
-            "unread": data.get("unread_messages"),
             "informations_ok": data.get("informations") is not None,
             "informations_error": data.get("informations_error"),
             "informations_count": len(data.get("informations") or []),
         })
         if full:
+            older = today - dt.timedelta(days=settings.informations_days)
             view.update({
-                "recent_messages": [m for m in daily.received_messages(
-                    data, today - dt.timedelta(days=settings.informations_days)) if m["date"][:10] != today.isoformat()],
+                "older_messages": [m for m in daily.received_messages(data, older) if m["date"][:10] < yesterday.isoformat()],
                 "homework": data.get("homework", []), "grades": data.get("grades", []),
                 "lessons": data.get("lessons", []),
             })
@@ -269,8 +277,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
 
     def _tabs(active: str) -> list[dict]:
         tabs = [{"href": "/", "label": "Les deux" if len(settings.children) == 2 else "Tous", "active": active == ""}]
-        tabs += [{"href": f"/enfant/{c.id}", "label": c.first_name or c.display_name, "active": active == c.id}
-                 for c in settings.children]
+        tabs += [{"href": f"/enfant/{c.id}", "label": c.first_name or c.display_name, "active": active == c.id,
+                  "color": COLORS[i % len(COLORS)]} for i, c in enumerate(settings.children)]
         return tabs
 
     @app.get("/", response_class=HTMLResponse)
@@ -336,7 +344,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     @app.get("/api/daily/status")
     def daily_status():
         snap = service.store.snapshot()
-        return {cid: v.get("status") for cid, v in (snap.get("daily") or {}).items()}
+        return {f"{cid}/{day}": v.get("status") for cid, days in (snap.get("daily") or {}).items()
+                if isinstance(days, dict) and "status" not in days for day, v in days.items()}
 
     @app.post("/refresh")
     def refresh(back: str = "/"):
@@ -528,6 +537,20 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         return {"ok": True}
 
     return app
+
+
+SMALL_WORDS = {"de", "du", "des", "la", "le", "les", "et", "d", "l", "à", "au", "aux", "en"}
+
+
+def _pretty_name(text: str | None) -> str | None:
+    """« COLLEGE LE PLAN MENU » -> « Collège Le Plan Menu » (Pronote écrit souvent en majuscules)."""
+    if not text or not text.isupper():
+        return text
+    words = []
+    for i, word in enumerate(text.lower().split()):
+        word = {"college": "collège", "lycee": "lycée"}.get(word, word)
+        words.append(word if i and word in SMALL_WORDS else word[:1].upper() + word[1:])
+    return " ".join(words)
 
 
 def _week_days(today: dt.date) -> list[dict]:

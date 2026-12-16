@@ -1,44 +1,64 @@
-{# Les trois fiches d'un enfant : messages du jour, interros, lendemain. Variable : c #}
-{% if c.error %}<div class="error">Dernière récupération en erreur : {{ c.error.message }}</div>{% endif %}
-{% if c.missing %}
-  {% if not c.error %}<p class="pending">Récupération en cours…</p>{% endif %}
-{% else %}
-<div class="fiche">
-  <h3>✉ Messages du jour {% if c.today_messages %}<span class="badge">{{ c.today_messages | length }}</span>{% endif %}</h3>
-  {% set d = c.daily %}
-  {% if not c.today_messages %}
-    <p class="empty">Aucun message reçu aujourd'hui.</p>
-    {% if not c.informations_ok %}<p class="error">Informations Pronote non lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
+{# Carte colorée d'un enfant : tuiles Messages (veille / jour), Horaires (jour / demain), Interros. Variables : c, full #}
+<section class="kid {{ c.color }}">
+  <header>
+    <div class="avatar">{{ c.name[:1] }}</div>
+    <div><h2>{{ c.name }}</h2><small>{{ c.school or "" }}{% if c.class_name %}{{ " · " if c.school }}{{ c.class_name }}{% endif %}</small></div>
+    {% if not full %}<a href="/enfant/{{ c.id }}">Son espace →</a>{% elif c.fetched_at %}<a>récupéré à {{ c.fetched_at[11:16].replace(":", "h") }}</a>{% endif %}
+  </header>
+  {% if c.error %}<div class="error" style="margin:.9rem .9rem 0">Dernière récupération en erreur : {{ c.error.message }}</div>{% endif %}
+  {% if c.missing %}
+    {% if not c.error %}<p class="pending" style="padding:1rem">Récupération en cours…</p>{% endif %}
   {% else %}
-    {% if d.status == "pending" %}<p class="pending" data-pending>Claude résume les messages…</p>
-    {% elif d.text and full %}<div class="summary">{{ d.text | md }}</div>
-    {% elif d.text %}<div class="summary">{{ (d.text | section("En bref") or d.text) | md }}
-      {% set todo = d.text | section("À faire") %}{% if todo and "rien à faire" not in todo | lower %}<h4>À faire</h4>{{ todo | md }}{% endif %}</div>
-    {% elif d.status == "error" %}<p class="error">Résumé impossible : {{ d.error }}</p>{% endif %}
-    {% if not full %}
-    <ul class="list">
-      {% for m in c.today_messages[:4] %}<li><span class="subj">{{ m.title }}</span> <span class="date">· {{ m.author }} · {{ m.date[11:16].replace(":", "h") }}</span></li>{% endfor %}
-    </ul>
-    <a class="more" href="/enfant/{{ c.id }}#messages">Détail des messages →</a>
-    {% endif %}
+  <div class="tiles">
+    <div class="tile msg wide">
+      <h3>✉ Messages
+        <span class="seg">{% for k, label in [("veille", "Veille"), ("jour", "Aujourd'hui")] %}<button type="button" data-view="{{ k }}" class="{{ 'on' if c.defaults.messages == k }}">{{ label }}</button>{% endfor %}</span>
+      </h3>
+      {% for k in ["veille", "jour"] %}{% set box = c.messages[k] %}{% set d = box.summary %}
+      <div class="view" data-view="{{ k }}" {{ "hidden" if c.defaults.messages != k }}>
+        <div class="big">{{ box.list | length }} <small>message{{ "s" if box.list | length > 1 }} {{ box.label }}</small></div>
+        {% if not box.list %}
+          <p class="empty">Rien reçu {{ box.label }}.</p>
+          {% if not c.informations_ok %}<p class="error">Informations Pronote non lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
+        {% else %}
+          {% if d.status == "pending" %}<p class="pending" data-pending>Claude résume les messages…</p>
+          {% elif d.text %}
+            {% if full %}<div class="summary">{{ d.text | md }}</div>
+            {% else %}
+              <div class="summary">{{ (d.text | section("En bref") or d.text) | md }}</div>
+              {% set todo = d.text | section("À faire") %}{% if todo and "rien à faire" not in todo | lower %}<div class="todo"><b>À faire</b>{{ todo | md }}</div>{% endif %}
+            {% endif %}
+          {% elif d.status == "error" %}<p class="error">Résumé impossible : {{ d.error }}</p>{% endif %}
+          <ul class="list">
+            {% for m in box.list[:(50 if full else 5)] %}<li><span>{% if m.unread %}<span class="dot"></span>{% endif %}{{ m.title }}<br><span class="who">{{ m.author }}</span></span><span class="who">{{ m.date[11:16].replace(":", "h") }}</span></li>{% endfor %}
+          </ul>
+          <a class="more" href="{{ '#messages' if full else '/enfant/' ~ c.id ~ '#messages' }}">Détail des messages →</a>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="tile time">
+      <h3>🕗 Horaires
+        <span class="seg">{% for k, label in [("jour", "Auj."), ("demain", "Demain")] %}<button type="button" data-view="{{ k }}" class="{{ 'on' if c.defaults.horaires == k }}">{{ label }}</button>{% endfor %}</span>
+      </h3>
+      {% for k in ["jour", "demain"] %}{% set n = c.horaires[k] %}
+      <div class="view" data-view="{{ k }}" {{ "hidden" if c.defaults.horaires != k }}>
+        <div class="dayname">{{ n.label | capitalize }}</div>
+        {% if n.start %}<div class="hours">{{ n.start }} → {{ n.end }}</div><div class="who">{{ n.count }} cours</div>
+        {% else %}<p class="empty">Pas de cours.</p>{% endif %}
+        {% for x in n.changes %}<div class="warn">⚠ {{ x.time }} {{ x.subject }} : {{ x.status }}</div>{% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="tile test">
+      <h3>📝 Interros</h3>
+      {% if c.tests %}<ul class="list">
+        {% for t in c.tests %}<li><span>{{ t.subject }}</span><span class="chip {{ 'red' if t.soon }}">{{ t.when }}</span></li>{% endfor %}
+      </ul>{% else %}<p class="empty">Aucune interro repérée.</p>{% endif %}
+    </div>
+  </div>
+  {% if full and c.revision %}<p style="padding:0 1rem 1rem;margin:0"><a href="/revision/{{ c.id }}">Cours, résumés et questions de révision →</a></p>{% endif %}
   {% endif %}
-</div>
-
-<div class="fiche">
-  <h3>📝 Interros à venir</h3>
-  {% if c.tests %}
-  <ul class="list">
-    {% for t in c.tests %}<li class="row-b"><span class="subj">{{ t.subject }}</span><span class="{{ 'soon' if t.soon else 'date' }}">{{ t.when }}</span></li>{% endfor %}
-  </ul>
-  {% else %}<p class="empty">Aucune interro repérée.</p>{% endif %}
-</div>
-
-<div class="fiche">
-  {% set n = c.next_day %}
-  <h3>🕗 {{ n.label | capitalize }}</h3>
-  {% if n.start %}
-    <p class="hours"><b>{{ n.start }}</b> → <b>{{ n.end }}</b> <span class="date">· {{ n.count }} cours</span></p>
-  {% else %}<p class="empty">Pas de cours.</p>{% endif %}
-  {% for x in n.changes %}<p class="canceled">⚠ {{ x.time }} {{ x.subject }} : {{ x.status }}</p>{% endfor %}
-</div>
-{% endif %}
+</section>

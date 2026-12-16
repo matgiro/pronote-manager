@@ -276,9 +276,11 @@ def test_daily_dashboard(settings):
         home = client.get("/").text
         assert 'href="/enfant/lycee"' in home and 'href="/enfant/college"' in home  # bascule
         assert "Conseil de classe jeudi à 17h." in home and "Prévoir 5 € pour la sortie." in home
-        assert "<b>08h00</b> → <b>10h00</b>" in home and "Prof. absent" in home
+        assert "08h00 → 10h00" in home and "Prof. absent" in home
+        assert 'href="/discussions"' not in home  # onglet Discussions retiré
         assert "Physique" in home  # interro repérée dans l'emploi du temps, pour les deux enfants
-        assert home.count("Interros à venir") == 2
+        assert home.count("📝 Interros") == 2
+        assert home.count('data-view="veille"') == 4 and home.count('data-view="demain"') == 4  # boutons + vues
 
         page = client.get("/enfant/college").text
         assert 'class="on"' in page and "Le conseil de classe aura lieu jeudi à 17h." in page
@@ -326,3 +328,13 @@ def test_information_content_from_list(tmp_path):
     assert info["content"] == "Bonjour,\nVous trouverez le compte rendu."
     assert info["attachments"][0]["name"] == "CR conseil.pdf" and info["attachments"][0]["local"] == "42/CR conseil.pdf"
     assert (tmp_path / "pj" / "42" / "CR conseil.pdf").read_bytes().startswith(b"%PDF")
+
+
+def test_default_views():
+    from app import daily
+
+    at = lambda h: dt.datetime(2026, 12, 16, h, 30)
+    assert daily.default_views(at(7)) == {"messages": "veille", "horaires": "jour"}
+    assert daily.default_views(at(12)) == {"messages": "jour", "horaires": "jour"}
+    assert daily.default_views(at(19)) == {"messages": "jour", "horaires": "demain"}
+    assert daily.default_views(at(23)) == {"messages": "jour", "horaires": "demain"}

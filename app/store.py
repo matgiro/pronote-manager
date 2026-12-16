@@ -53,13 +53,24 @@ class Store:
             self._save()
 
     def set_daily(self, child_id: str, value: dict[str, Any]) -> None:
-        """Résumé des messages du jour d'un enfant ; garde le texte précédent du même jour."""
+        """Résumé des messages d'un jour (clé « date ») ; garde le texte précédent du même jour.
+        On garde les résumés des 4 derniers jours."""
         with self._lock:
-            previous = self._data["daily"].get(child_id, {})
-            if "text" not in value and previous.get("text") and previous.get("date") == value.get("date"):
+            days = self._data["daily"].get(child_id)
+            if not isinstance(days, dict) or "status" in days:  # ancien format : un seul jour
+                days = {}
+            previous = days.get(value["date"], {})
+            if "text" not in value and previous.get("text"):
                 value = {**value, "text": previous["text"], "at": previous.get("at")}
-            self._data["daily"][child_id] = value
+            days[value["date"]] = value
+            self._data["daily"][child_id] = dict(sorted(days.items())[-4:])
             self._save()
+
+    def daily(self, snap: dict[str, Any], child_id: str, day: str) -> dict[str, Any]:
+        days = (snap.get("daily") or {}).get(child_id)
+        if not isinstance(days, dict) or "status" in days:
+            return {}
+        return days.get(day) or {}
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

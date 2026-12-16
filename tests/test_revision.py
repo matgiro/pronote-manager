@@ -137,7 +137,7 @@ def test_revision_page(settings, monkeypatch):
     with TestClient(app) as client:
         client.post("/refresh")
         home = client.get("/").text
-        assert "Interros à venir" in home
+        assert "📝 Interros" in home
         assert "/revision/college" in client.get("/enfant/college").text
         assert "/revision/lycee" not in client.get("/enfant/lycee").text
         page = client.get("/revision/college").text

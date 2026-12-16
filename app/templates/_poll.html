@@ -1,4 +1,11 @@
 <script>
+for (const seg of document.querySelectorAll(".seg")) {
+  seg.addEventListener("click", (e) => {
+    const v = e.target.dataset.view; if (!v) return;
+    seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
+    seg.closest(".tile").querySelectorAll(".view").forEach((el) => { el.hidden = el.dataset.view !== v; });
+  });
+}
 if (document.querySelector("[data-pending]")) {
   const timer = setInterval(async () => {
     try {
