@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -71,6 +72,7 @@ class MainActivity : Activity() {
             // Page chargée sans erreur : le prochain échec pourra de nouveau essayer l'autre adresse
             override fun onPageFinished(view: WebView, url: String) {
                 if (!pageFailed) triedOther = false
+                saveProfile(url)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -131,7 +133,29 @@ class MainActivity : Activity() {
     private fun serverUrl(): String = if (mode() == "tailscale") tailscaleUrl() else localUrl()
 
     private fun open() {
+        restoreProfile()
         web.loadUrl(serverUrl() + "/")
+    }
+
+    // Profil choisi au premier lancement (parent ou enfant) : gardé dans l'appli et
+    // recopié sur les deux adresses (Local et Tailscale), pour ne pas le redemander.
+    private fun saveProfile(url: String) {
+        val cookies = CookieManager.getInstance().getCookie(url) ?: return
+        val who = cookies.split(";").map { it.trim() }.firstOrNull { it.startsWith("profil=") }?.substringAfter("=")
+        if (!who.isNullOrEmpty() && who != prefs.getString("profil", null)) {
+            prefs.edit().putString("profil", who).apply()
+            restoreProfile()
+        }
+        CookieManager.getInstance().flush()
+    }
+
+    private fun restoreProfile() {
+        val who = prefs.getString("profil", null) ?: return
+        val cm = CookieManager.getInstance()
+        for (u in listOf(localUrl(), tailscaleUrl()).filter { it.isNotEmpty() }) {
+            cm.setCookie(u, "profil=$who; Max-Age=315360000; Path=/; SameSite=Lax")
+        }
+        cm.flush()
     }
 
     private fun onServerError(description: String) {

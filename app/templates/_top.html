@@ -1,4 +1,4 @@
-<div class="top">
+<div class="top{{ ' solo' if student }}">
   <div class="bar">
     <div><h1>Pronote</h1><small>{{ today_label | capitalize }}{% if updated_at %} · mis à jour à {{ updated_at[11:16].replace(":", "h") }}{% endif %}</small></div>
     <div style="display:flex;gap:.4rem;align-items:center">
@@ -7,10 +7,10 @@
     </div>
   </div>
 </div>
-<nav class="tabs">
+{% if not student %}<nav class="tabs">
   {% for t in tabs %}<a href="{{ t.href }}" class="{{ t.color or '' }} {{ 'on' if t.active }}">{{ t.label }}</a>{% endfor %}
   <a href="/settings" class="gear {{ 'on' if tabs and tabs[0].settings }}" title="Réglages">⚙</a>
-</nav>
+</nav>{% endif %}
 <div id="activity" class="activity" hidden aria-live="polite"></div>
 <script>
 (function () {

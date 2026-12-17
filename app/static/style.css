@@ -277,3 +277,20 @@ fieldset.kid legend { font-weight:800; padding:0 .3rem; }
   .member { grid-template-columns:1fr 1fr; }
   .member input[type=email] { grid-column:1 / -1; grid-row:2; }
 }
+
+/* ---------- Profil (parent / enfant) ---------- */
+.sections.three { grid-template-columns:repeat(3, 1fr); }
+.stats.two { grid-template-columns:repeat(2, 1fr); }
+.switch-profile { text-align:center; margin:1.5rem 0 2rem; font-size:.85rem; }
+.switch-profile a { color:var(--muted); }
+.who-wrap { max-width:640px; margin:0 auto; padding:2.5rem 1rem; text-align:center; }
+.who-wrap h1 { font-size:1.7rem; margin:.4rem 0; }
+.who-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:.9rem; margin-top:1.6rem; }
+.who-card { display:flex; flex-direction:column; align-items:center; gap:.5rem; padding:1.3rem 1rem; border-radius:20px; border:0; cursor:pointer; font:inherit; color:#fff; font-weight:800; font-size:1.15rem; width:100%; }
+.who-card .av { width:3.6rem; height:3.6rem; border-radius:50%; background:rgba(255,255,255,.25); display:grid; place-items:center; font-size:1.7rem; }
+.who-card small { font-weight:600; opacity:.9; font-size:.8rem; }
+.who-card.parent { background:#1c2233; }
+.who-card.clara { background:var(--clara); } .who-card.lucas { background:var(--lucas); } .who-card.c3 { background:var(--c3); } .who-card.c4 { background:var(--c4); }
+.who-card:hover { filter:brightness(1.08); }
+.who-code { margin-top:1.2rem; text-align:left; }
+.top.solo { padding-bottom:1rem; margin-bottom:1rem; }

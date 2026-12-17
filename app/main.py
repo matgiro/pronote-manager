@@ -9,6 +9,7 @@ import logging
 import os
 import threading
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -265,6 +266,23 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             scheduler.shutdown(wait=False)
 
     app = FastAPI(title="Pronote manager", lifespan=lifespan)
+    PROFILE_COOKIE = "profil"
+    OPEN_PATHS = ("/static/", "/api/", "/health", "/profil", "/pj/")
+
+    @app.middleware("http")
+    async def profile_gate(request: Request, call_next):
+        """Premier lancement : choisir Parent ou un enfant (gardé dans un cookie).
+        Un enfant ne voit que sa page simple (planning, devoirs, cours) et ses révisions."""
+        path = request.url.path
+        if request.method == "GET" and not path.startswith(OPEN_PATHS):
+            who = request.cookies.get(PROFILE_COOKIE)
+            ids = {c.id for c in settings.children}
+            if who != "parent" and who not in ids:
+                nxt = path + (f"?{request.url.query}" if request.url.query else "")
+                return RedirectResponse(f"/profil?next={quote(nxt)}", status_code=303)
+            if who in ids and not path.startswith((f"/eleve/{who}", f"/revision/{who}")):
+                return RedirectResponse(f"/eleve/{who}", status_code=303)
+        return await call_next(request)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
@@ -385,6 +403,45 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         tabs += [{"href": f"/enfant/{c.id}", "label": c.first_name or c.display_name, "active": active == c.id,
                   "color": COLORS[i % len(COLORS)]} for i, c in enumerate(settings.children)]
         return tabs
+
+    def _profile_page(request, nxt="/", error=None):
+        who = request.cookies.get(PROFILE_COOKIE)
+        return TEMPLATES.TemplateResponse(request, "profil.html", {
+            "children": [{"id": c.id, "name": c.first_name or c.display_name, "color": COLORS[i % len(COLORS)]}
+                         for i, c in enumerate(settings.children)],
+            "next": nxt, "error": error,
+            "need_code": bool(who and who != "parent" and parent_code.is_set()),
+        })
+
+    @app.get("/profil", response_class=HTMLResponse)
+    def profile_choose(request: Request, next: str = "/"):
+        return _profile_page(request, _safe_back(next, "/"))
+
+    @app.post("/profil")
+    async def profile_set(request: Request, next: str = "/"):
+        form = await request.form()
+        who = str(form.get("who") or "")
+        ids = {c.id for c in settings.children}
+        if who != "parent" and who not in ids:
+            raise HTTPException(400, "Profil inconnu")
+        current = request.cookies.get(PROFILE_COOKIE)
+        if who == "parent" and current in ids and parent_code.is_set() and not parent_code.check(str(form.get("code") or "")):
+            return _profile_page(request, _safe_back(next, "/"), error="Code parent incorrect")
+        target = _safe_back(next, "/") if who == "parent" else f"/eleve/{who}"
+        res = RedirectResponse(target, status_code=303)
+        res.set_cookie(PROFILE_COOKIE, who, max_age=10 * 365 * 24 * 3600, samesite="lax")
+        return res
+
+    @app.get("/eleve/{child_id}", response_class=HTMLResponse)
+    def student_page(request: Request, child_id: str):
+        child = _child_or_404(child_id)
+        snap = service.store.snapshot()
+        today = service.today()
+        return TEMPLATES.TemplateResponse(request, "child.html", {
+            "c": _child_view(snap, child, today, full=True), "tabs": [], "student": True,
+            "updated_at": snap.get("updated_at"), "today_label": _fr_long_date(today),
+            "days": _week_days(today),
+        })
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):

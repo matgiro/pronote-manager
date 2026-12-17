@@ -9,8 +9,8 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="dash">
-{% set back = "/enfant/" ~ c.id %}{% set child_id = c.id %}{% include "_top.html" %}
-{% set obs = c.observations or [] %}
+{% set back = ("/eleve/" if student else "/enfant/") ~ c.id %}{% set child_id = c.id %}{% include "_top.html" %}
+{% set obs = [] if student else (c.observations or []) %}
 <div class="space">
   <div class="side">
     <div class="hero {{ c.color }}">
@@ -22,6 +22,15 @@
       {% if not c.error %}<p class="pending">Récupération en cours…</p>{% endif %}
     {% else %}
     {% set nmsg = c.messages[c.defaults.messages].list | rejectattr("read") | list | length %}
+    {% if student %}
+    <div class="stats two">
+      <a class="stat s-tt" href="#tt" data-go="tt"><b>{{ c.horaires.demain.start or "—" }}</b><span>{{ c.horaires.demain.label.split(" ")[0] }}</span></a>
+      <a class="stat s-hw" href="#hw" data-go="hw"><b>{{ c.homework_todo }}</b><span>devoir{{ "s" if c.homework_todo > 1 }} à faire</span></a>
+    </div>
+    {% if c.tests %}<div class="tile test" style="margin-top:.8rem"><h3>📝 Interros</h3><ul class="list">
+      {% for t in c.tests %}<li><span>{{ t.subject }}</span><span class="chip {{ 'red' if t.soon }}">{{ t.when }}</span></li>{% endfor %}
+    </ul></div>{% endif %}
+    {% else %}
     <div class="stats">
       <a class="stat s-msg" href="#msg" data-go="msg"><b>{{ nmsg }}</b><span>à lire {{ "d'hier" if c.defaults.messages == "veille" else "auj." }}</span></a>
       <a class="stat s-hw" href="#hw" data-go="hw"><b>{{ c.homework_todo }}</b><span>devoir{{ "s" if c.homework_todo > 1 }}</span></a>
@@ -31,10 +40,18 @@
     {% set full = false %}
     <section class="kid {{ c.color }} side-tiles">{% include "_tiles.html" %}</section>
     {% endif %}
+    {% endif %}
   </div>
 
   {% if not c.missing %}
   <div class="content">
+    {% if student %}
+    <nav class="sections three">
+      <button type="button" data-s="tt"><big>🗓</big>Planning</button>
+      <button type="button" data-s="hw"><big>📝</big>Devoirs</button>
+      <button type="button" data-s="co"><big>📚</big>Cours</button>
+    </nav>
+    {% else %}
     <nav class="sections {{ 'six' if obs }}">
       <button type="button" data-s="msg"><big>✉</big>Messages</button>
       <button type="button" data-s="hw"><big>📝</big>Devoirs</button>
@@ -43,7 +60,9 @@
       <button type="button" data-s="co"><big>📚</big>Cours</button>
       {% if obs %}<button type="button" data-s="obs"><big>{{ "❗" if obs | rejectattr("read") | list else "✓" }}</big>Observ.</button>{% endif %}
     </nav>
+    {% endif %}
 
+    {% if not student %}
     {# ---------- Messages ---------- #}
     <div class="panel" id="p-msg"><div class="box">
       {% if not c.informations_ok %}<p class="error">Les informations de l'établissement n'ont pas pu être lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
@@ -63,6 +82,7 @@
       {% else %}<p class="empty">Rien d'autre ces derniers jours.</p>{% endif %}
     </div></div>
 
+    {% endif %}
     {# ---------- Devoirs ---------- #}
     <div class="panel" id="p-hw"><div class="box">
       {% for g in c.homework_groups %}
@@ -79,6 +99,7 @@
       {% else %}<p class="empty">Aucun devoir dans les prochains jours.</p>{% endfor %}
     </div></div>
 
+    {% if not student %}
     {# ---------- Notes ---------- #}
     <div class="panel" id="p-gr"><div class="box">
       {% for g in c.grade_rows %}
@@ -94,6 +115,7 @@
       {% else %}<p class="empty">Pas de nouvelle note.</p>{% endfor %}
     </div></div>
 
+    {% endif %}
     {# ---------- Horaires ---------- #}
     <div class="panel" id="p-tt"><div class="box">
       {% set first = c.defaults.horaires %}
@@ -207,12 +229,13 @@
   </div>
   {% endif %}
 </div>
+{% if student %}<p class="switch-profile"><a href="/profil">Ce n'est pas toi ? Changer de profil</a></p>{% endif %}
 {% include "_poll.html" %}
 <script>
 (function () {
   const buttons = document.querySelectorAll(".sections button");
   function show(s) {
-    if (!document.getElementById("p-" + s)) s = "{{ 'obs' if obs and c.observations_recent else 'hw' }}";
+    if (!document.getElementById("p-" + s)) s = "{{ 'tt' if student else ('obs' if obs and c.observations_recent else 'hw') }}";
     buttons.forEach((b) => b.classList.toggle("on", b.dataset.s === s));
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("on", p.id === "p-" + s));
   }

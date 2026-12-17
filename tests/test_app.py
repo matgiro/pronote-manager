@@ -464,3 +464,34 @@ def test_agenda_script_call(monkeypatch):
         agenda.ping({"url": "https://script.google.com/x", "secret": "s"})
     with pytest.raises(agenda.AgendaError, match="pas encore relié"):
         agenda.ping({"secret": "s"})
+
+
+def test_profile_parent_or_child(settings):
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    with TestClient(app) as client:
+        client.cookies.clear()
+        app.state.service.refresh(background=False)
+        # Premier lancement : on demande qui utilise l'appli
+        res = client.get("/enfant/lycee?x=1", follow_redirects=False)
+        assert res.status_code == 303 and res.headers["location"] == "/profil?next=/enfant/lycee%3Fx%3D1"
+        page = client.get("/profil").text
+        assert "Qui utilise l'appli ?" in page and 'value="parent"' in page and 'value="college"' in page
+        assert client.get("/static/style.css").status_code == 200 and client.get("/health").status_code == 200
+
+        # Enfant : sa page simple, gardée par cookie ; le reste le ramène chez lui
+        res = client.post("/profil", data={"who": "college"}, follow_redirects=False)
+        assert res.headers["location"] == "/eleve/college" and "max-age=315360000" in res.headers["set-cookie"].lower()
+        page = client.get("/eleve/college").text
+        assert "Planning" in page and 'id="p-hw"' in page and 'id="p-co"' in page and 'id="p-tt"' in page
+        assert 'id="p-msg"' not in page and 'id="p-gr"' not in page and "Réglages" not in page
+        for path in ("/", "/settings", "/enfant/lycee", "/eleve/lycee"):
+            res = client.get(path, follow_redirects=False)
+            assert res.status_code == 303 and res.headers["location"] == "/eleve/college", path
+
+        # Repasser en parent : code parent demandé s'il existe
+        client.post("/api/parent-code", json={"code": "1234"})
+        assert "Code parent" in client.get("/profil").text
+        assert "Code parent incorrect" in client.post("/profil", data={"who": "parent", "code": "0000"}).text
+        res = client.post("/profil", data={"who": "parent", "code": "1234"}, follow_redirects=False)
+        assert res.headers["location"] == "/"
+        assert client.get("/", follow_redirects=False).status_code == 200
