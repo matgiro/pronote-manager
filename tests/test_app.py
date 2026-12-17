@@ -506,3 +506,29 @@ def test_profile_parent_or_child(settings):
         res = client.post("/profil", data={"who": "parent", "code": "1234"}, follow_redirects=False)
         assert res.headers["location"] == "/"
         assert client.get("/", follow_redirects=False).status_code == 200
+
+
+def test_read_also_in_pronote(settings):
+    from app import daily as daily_mod
+    from tests import fakes
+
+    fakes.MARKED.clear()
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False,
+                     background=False)
+    service = app.state.service
+    service.ask = lambda prompt, cfg, system="": "## En bref\nRien."
+    with TestClient(app) as client:
+        service.refresh(background=False)
+        data = service.store.snapshot()["children"]["college"]
+        keys = {m["title"]: m["key"] for m in daily_mod.received_messages(data)}
+        client.post(f"/messages/college/lu?key={keys['Conseil de classe']}")
+        client.post(f"/messages/college/lu?key={keys['Sortie au musée']}")
+        assert ("info", "i1", True) in fakes.MARKED and ("discussion", "d1", True) in fakes.MARKED
+        # Déjà lu dans Pronote (mis à jour localement) : pas de nouvel envoi
+        data = service.store.snapshot()["children"]["college"]
+        assert not any(m["unread"] for m in daily_mod.received_messages(data) if m["title"] == "Conseil de classe")
+        n = len(fakes.MARKED)
+        client.post(f"/messages/college/lu?key={keys['Conseil de classe']}")
+        assert len(fakes.MARKED) == n
+        # Pas de marquage pour l'autre enfant (lycée) tant qu'il n'a rien coché
+        assert service.push_reads(settings.children[0]) == 0

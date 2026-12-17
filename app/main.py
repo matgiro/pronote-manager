@@ -110,6 +110,7 @@ class Service:
                 )
                 self.store.update_child(child.id, data)
                 log.info("Données mises à jour pour %s", child.id)
+                self.push_reads(child, data)
             except Exception as exc:
                 log.exception("Échec de récupération pour %s", child.id)
                 message = f"{type(exc).__name__}: {exc}"
@@ -123,6 +124,34 @@ class Service:
         if self.settings.auto_summary:
             # Résumés Claude (rappelé seulement si les messages ont changé)
             self.run(self.summarize_all, background=background)
+
+    msg_reads = None  # agenda.ReadMarks des messages, fixé par create_app
+
+    def push_reads(self, child, data: dict | None = None) -> int:
+        """Reporte dans Pronote les messages marqués « ✓ Lu » dans l'appli et encore non lus là-bas."""
+        if self.msg_reads is None:
+            return 0
+        if data is None:
+            data = self.store.snapshot()["children"].get(child.id) or {}
+        marked = self.msg_reads.get(child.id)
+        keys = {m["key"] for m in daily.received_messages(data) if m["unread"] and m["key"] in marked}
+        if not keys:
+            return 0
+        try:
+            done = fetcher.mark_read_in_pronote(self.client_factory(child), keys)
+        except Exception:
+            log.exception("Impossible de marquer les messages comme lus dans Pronote pour %s", child.id)
+            return 0
+        if done:
+            for info in data.get("informations") or []:
+                if daily.stable_key("i", info["date"], info["title"], info["author"]) in keys:
+                    info["read"] = True
+            for disc in data.get("discussions") or []:
+                if any(daily.stable_key("d", disc["subject"], m["date"][:16], m["author"]) in keys for m in disc.get("messages", [])):
+                    disc["unread"] = 0
+            self.store.update_child(child.id, data)
+            log.info("%s message(s) marqué(s) lu(s) dans Pronote pour %s", done, child.id)
+        return done
 
     def summarize_all(self) -> None:
         self.summarize_day()
@@ -247,6 +276,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     family = agenda.Family(settings.data_dir)
     obs_reads = agenda.ReadMarks(Path(settings.data_dir) / "observations-lues.json")
     msg_reads = agenda.ReadMarks(Path(settings.data_dir) / "messages-lus.json")
+    service.msg_reads = msg_reads
     scheduler = BackgroundScheduler(timezone=service.tz)
 
     @asynccontextmanager
@@ -493,8 +523,10 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     @app.post("/messages/{child_id}/lu")
     def mark_message_read(child_id: str, key: str, back: str = "", undo: str = ""):
         """✓ Lu sur un message : il quitte l'accueil et passe en gris dans l'espace de l'enfant."""
-        _child_or_404(child_id)
+        child = _child_or_404(child_id)
         (msg_reads.remove if undo else msg_reads.add)(child_id, key)
+        if not undo:  # aussi dans Pronote, en arrière-plan
+            service.run(service.push_reads, child, background=background)
         return RedirectResponse(_safe_back(back, f"/enfant/{child_id}#msg"), status_code=303)
 
     def _find_message(child_id: str, key: str) -> dict | None:

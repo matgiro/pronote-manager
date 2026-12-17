@@ -500,6 +500,36 @@ def fetch_discussions(client: Any, today: dt.date, days: int, max_checked: int) 
     return result
 
 
+def mark_read_in_pronote(client: Any, keys: set[str], max_checked: int = 40) -> int:
+    """Marque comme lus dans Pronote les messages marqués « ✓ Lu » dans l'appli.
+    Les identifiants Pronote changent à chaque connexion : on retrouve chaque message par
+    la même clé que l'appli (date, titre, auteur). Renvoie le nombre d'éléments marqués."""
+    from .daily import stable_key
+
+    done = 0
+    if any(k.startswith("i:") for k in keys):
+        for info in client.information_and_surveys():
+            when = info.start_date or info.creation_date
+            if when is None or getattr(info, "read", True):
+                continue
+            title = (getattr(info, "title", None) or "").strip() or "(sans titre)"
+            key = stable_key("i", _naive(when).isoformat(timespec="minutes"), title, getattr(info, "author", None) or "")
+            if key in keys:
+                info.mark_as_read(True)
+                done += 1
+    if any(k.startswith("d:") for k in keys):
+        for discussion in list(client.discussions())[:max_checked]:
+            if not discussion.unread:
+                continue
+            subject = (discussion.subject or "").strip() or "(sans objet)"
+            mine = {stable_key("d", subject, _naive(m.created).isoformat(timespec="minutes")[:16], m.author or "Moi")
+                    for m in discussion.messages[-MAX_MESSAGES:]}
+            if mine & keys:
+                discussion.mark_as(True)
+                done += 1
+    return done
+
+
 MAX_MESSAGES = 20          # derniers messages gardés par discussion
 MAX_MESSAGE_CHARS = 6000   # au-delà, le message est coupé
 

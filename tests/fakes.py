@@ -1,4 +1,6 @@
 """Faux client Pronote pour les tests (aucun accès réseau)."""
+
+MARKED: list = []  # éléments marqués lus dans le faux Pronote
 import datetime as dt
 from types import SimpleNamespace as NS
 
@@ -74,7 +76,8 @@ class FakeClient:
         mk = lambda i, title, days, text, read=False: NS(
             id=i, title=title, author="Principal adjoint", read=read, survey=False, category="Information",
             start_date=t - dt.timedelta(days=days), creation_date=t - dt.timedelta(days=days), content=text,
-            attachments=[NS(name="circulaire.pdf", url="https://exemple/circulaire.pdf")] if i == "i1" else [])
+            attachments=[NS(name="circulaire.pdf", url="https://exemple/circulaire.pdf")] if i == "i1" else [],
+            mark_as_read=lambda status: MARKED.append(("info", i, status)))
         coupon = self.today + dt.timedelta(days=5)
         return [mk("i1", "Conseil de classe", 0, "Le conseil de classe aura lieu jeudi à 17h. "
                    f"Merci de rendre le coupon réponse avant le {coupon:%d/%m}."),
@@ -84,8 +87,9 @@ class FakeClient:
     def discussions(self, only_unread=False):
         t = dt.datetime.combine(self.today, dt.time(9, 30))
         msg = lambda author, days, text: NS(author=author, created=t - dt.timedelta(days=days), content=text)
+        mark = lambda d: (lambda read: MARKED.append(("discussion", d, read)))
         return [
-            NS(id="d1", subject="Sortie au musée", creator="Mme Martin", unread=2, closed=False, labels=[],
+            NS(id="d1", mark_as=mark("d1"), subject="Sortie au musée", creator="Mme Martin", unread=2, closed=False, labels=[],
                messages=[msg("Mme Martin", 2, "Bonjour,\n\nSortie le 18/12, autorisation à signer avant vendredi."),
                          msg(None, 1, "Merci, c'est noté."), msg("Mme Martin", 0, "Prévoir 5 € et un pique-nique.")]),
             NS(id="d2", subject="", creator=None, unread=0, closed=False, labels=[],
