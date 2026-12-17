@@ -24,7 +24,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import agenda, children as children_mod, claude, daily, fetcher, qrlogin, revision
+from . import agenda, children as children_mod, claude, daily, fetcher, qrlogin, revision, updater as updater_mod
 from . import training as training_mod
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown, section
@@ -274,6 +274,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     service = Service(settings, client_factory or fetcher.make_client, ask=ask)
     parent_code = training_mod.ParentCode(settings.data_dir)
     family = agenda.Family(settings.data_dir)
+    updater = updater_mod.Updater(settings.data_dir)
     obs_reads = agenda.ReadMarks(Path(settings.data_dir) / "observations-lues.json")
     msg_reads = agenda.ReadMarks(Path(settings.data_dir) / "messages-lus.json")
     service.msg_reads = msg_reads
@@ -290,6 +291,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             scheduler.add_job(
                 service.daily_summary, "cron", hour=hour, minute=minute, id="summary"
             )
+            scheduler.add_job(lambda: updater.tick(dt.datetime.now(service.tz)), "cron", minute=17, id="update")
             scheduler.start()
         yield
         if scheduler.running:
@@ -589,6 +591,28 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                                                     "created": dt.datetime.now(service.tz).isoformat(timespec="minutes")})
         return _agenda_page(request, c, message, key, back, form, done=event)
 
+    @app.get("/api/update")
+    def update_status():
+        return updater.public()
+
+    @app.post("/api/update/check")
+    def update_check():
+        try:
+            return updater.check()
+        except updater_mod.UpdateError as exc:
+            raise HTTPException(502, str(exc)) from None
+
+    @app.post("/api/update/install")
+    def update_install():
+        try:
+            return updater.install()
+        except updater_mod.UpdateError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/update/auto")
+    def update_auto(body: dict = Body(...)):
+        return updater.set_auto(bool(body.get("auto")))
+
     @app.get("/api/famille")
     def get_family():
         return {"members": family.members(), "agenda": {"url": family.agenda().get("url", "")}}
@@ -733,7 +757,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "ents": children_mod.ent_choices(),
             "members": family.members(), "agenda_url": family.agenda().get("url", ""),
             "script": agenda.script_code(family.agenda()["secret"]),
-            "parent_code_set": parent_code.is_set(),
+            "parent_code_set": parent_code.is_set(), "update": updater.public(),
         })
 
     @app.get("/api/children")

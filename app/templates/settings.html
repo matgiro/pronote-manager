@@ -18,6 +18,7 @@
     <a href="#agenda">📅 Google Agenda</a>
     <a href="#claude">🤖 Claude</a>
     <a href="#code">🔒 Code parent</a>
+    <a href="#maj">🔄 Mises à jour</a>
     <a href="#appli" class="native-only" hidden>📱 Appli</a>
     <a href="/profil" class="profile-link">👤 Profil de cet appareil</a>
   </nav>
@@ -142,6 +143,23 @@
     <div class="row"><button class="primary" type="submit">Enregistrer le code</button></div>
     <p id="pc-status" class="help" role="status"></p>
   </form>
+
+  <div class="card set" id="maj">
+    <div class="set-h"><span class="ico">🔄</span><div><h2>Mises à jour</h2>
+      <p class="help">L'appli se met à jour toute seule depuis GitHub quand une nouvelle version est fusionnée.</p></div></div>
+    {% if update.available %}
+    <p>Version installée : <b>{{ update.current_short or "inconnue" }}</b>
+      · sur GitHub : <b id="up-latest">{{ update.latest_short or "pas encore vérifié" }}</b>
+      <span id="up-state">{% if update.new %}<b class="badt">→ nouvelle version disponible</b>{% elif update.latest %}<b class="okt">à jour ✓</b>{% endif %}</span></p>
+    <p class="help" id="up-msg">{% if update.latest_message %}Dernier changement : « {{ update.latest_message }} »{% endif %}{% if update.error %} · {{ update.error }}{% endif %}</p>
+    <label class="pick"><input type="checkbox" id="up-auto" {{ "checked" if update.auto }}> Installer automatiquement la nuit (entre 3 h et 5 h)</label>
+    <div class="row"><button type="button" id="up-check">Vérifier</button>
+      <button type="button" class="primary" id="up-install">Mettre à jour maintenant</button></div>
+    <p class="help" id="up-status" role="status">L'appli redémarre pendant 1 à 2 minutes pendant l'installation.</p>
+    {% else %}
+    <p class="help">Disponible seulement dans l'installation CasaOS.</p>
+    {% endif %}
+  </div>
 
   <div class="card set" id="appli" hidden>
     <div class="set-h"><span class="ico">📱</span><div><h2>Appli Android</h2><p class="help">Connexion : <b id="mode"></b> · serveur : <code id="server"></code></p></div></div>
@@ -298,6 +316,35 @@ document.getElementById("ag-test").onclick = async (e) => {
   } catch (err) { agShow(err.message, true); }
   e.target.disabled = false;
 };
+// Mises à jour (CasaOS)
+const upStatus = document.getElementById("up-status");
+if (upStatus) {
+  const upShow = (t, bad) => { upStatus.textContent = t; upStatus.style.color = bad ? "var(--bad)" : ""; };
+  const render = (d) => {
+    document.getElementById("up-latest").textContent = d.latest_short || "—";
+    document.getElementById("up-state").innerHTML = d.new ? '<b class="badt">→ nouvelle version disponible</b>' : '<b class="okt">à jour ✓</b>';
+    document.getElementById("up-msg").textContent = d.latest_message ? "Dernier changement : « " + d.latest_message + " »" : "";
+  };
+  document.getElementById("up-check").onclick = async (e) => {
+    e.target.disabled = true; upShow("Vérification…");
+    try { const r = await fetch("/api/update/check", { method: "POST" }); const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText); render(d); upShow(d.new ? "Une nouvelle version est disponible." : "Déjà à jour."); }
+    catch (err) { upShow(err.message, true); }
+    e.target.disabled = false;
+  };
+  document.getElementById("up-install").onclick = async (e) => {
+    e.target.disabled = true; upShow("Téléchargement de la nouvelle version…");
+    try {
+      const r = await fetch("/api/update/install", { method: "POST" }); const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText);
+      upShow("Installation de " + d.latest_short + " : l'appli redémarre, la page se rechargera toute seule…");
+      const wait = async () => { try { const h = await fetch("/health", { cache: "no-store" }); if (h.ok) return location.reload(); } catch (x) {} setTimeout(wait, 5000); };
+      setTimeout(wait, 15000);
+    } catch (err) { upShow(err.message, true); e.target.disabled = false; }
+  };
+  document.getElementById("up-auto").onchange = (e) => fetch("/api/update/auto", { method: "POST",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ auto: e.target.checked }) });
+}
 // Section active dans le menu
 const links = [...document.querySelectorAll(".set-nav a")];
 const obs = new IntersectionObserver((entries) => {
