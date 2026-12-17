@@ -21,9 +21,9 @@
     {% if c.missing %}
       {% if not c.error %}<p class="pending">Récupération en cours…</p>{% endif %}
     {% else %}
-    {% set nmsg = c.messages[c.defaults.messages].list | length %}
+    {% set nmsg = c.messages[c.defaults.messages].list | rejectattr("read") | list | length %}
     <div class="stats">
-      <a class="stat s-msg" href="#msg" data-go="msg"><b>{{ nmsg }}</b><span>message{{ "s" if nmsg > 1 }} {{ "hier" if c.defaults.messages == "veille" else "auj." }}</span></a>
+      <a class="stat s-msg" href="#msg" data-go="msg"><b>{{ nmsg }}</b><span>à lire {{ "d'hier" if c.defaults.messages == "veille" else "auj." }}</span></a>
       <a class="stat s-hw" href="#hw" data-go="hw"><b>{{ c.homework_todo }}</b><span>devoir{{ "s" if c.homework_todo > 1 }}</span></a>
       <a class="stat s-gr" href="#gr" data-go="gr"><b>{{ c.average or "—" }}</b><span>moyenne récente</span></a>
       <a class="stat s-tt" href="#tt" data-go="tt"><b>{{ c.horaires.demain.start or "—" }}</b><span>{{ c.horaires.demain.label.split(" ")[0] }}</span></a>

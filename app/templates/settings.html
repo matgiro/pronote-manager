@@ -8,21 +8,29 @@
 <title>Pronote — réglages</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
-<header>
-  <div><h1>⚙ Réglages</h1><small>Résumés des discussions avec Claude</small></div>
-  <nav><a href="/">Tableau de bord</a></nav>
-</header>
-<main style="grid-template-columns:minmax(0, 640px)">
-  <form class="card" id="children-form" autocomplete="off">
-    <strong>Enfants</strong>
-    <p class="help">Les identifiants ENT (parent) restent dans les variables de l'appli CasaOS.</p>
+<body class="dash">
+{% include "_top.html" %}
+<div class="settings">
+  <nav class="set-nav" aria-label="Sections des réglages">
+    <a href="#enfants">👧 Enfants</a>
+    <a href="#pronote">🔑 Connexion Pronote</a>
+    <a href="#famille">👪 Famille</a>
+    <a href="#agenda">📅 Google Agenda</a>
+    <a href="#claude">🤖 Claude</a>
+    <a href="#code">🔒 Code parent</a>
+    <a href="#appli" class="native-only" hidden>📱 Appli</a>
+  </nav>
+  <div class="set-body">
+
+  <form class="card set" id="enfants" autocomplete="off">
+    <div class="set-h"><span class="ico">👧</span><div><h2>Enfants</h2><p class="help">Prénom, nom et adresse Pronote de chacun. Les identifiants ENT restent dans les variables de l'appli CasaOS.</p></div></div>
+    <div class="grid2">
     {% for c in children %}
-    <fieldset data-id="{{ c.id }}" style="border:1px solid var(--line);border-radius:10px;margin:1rem 0 0;padding:.2rem .9rem .9rem">
-      <legend class="help">{{ c.id }}{% if c.revision %} · révisions activées{% endif %}</legend>
+    <fieldset data-id="{{ c.id }}" class="kid">
+      <legend>{{ c.first_name or c.id }}{% if c.revision %} <span class="chip">révisions</span>{% endif %}</legend>
       <div class="row" style="margin-top:0">
-        <div style="flex:1;min-width:140px"><label>Prénom</label><input name="first_name" value="{{ c.first_name }}" required></div>
-        <div style="flex:1;min-width:140px"><label>Nom</label><input name="last_name" value="{{ c.last_name }}" placeholder="facultatif"></div>
+        <div style="flex:1;min-width:120px"><label>Prénom</label><input name="first_name" value="{{ c.first_name }}" required></div>
+        <div style="flex:1;min-width:120px"><label>Nom</label><input name="last_name" value="{{ c.last_name }}" placeholder="facultatif"></div>
       </div>
       <label>ENT</label>
       <select name="ent">
@@ -30,79 +38,117 @@
       </select>
       <label>Adresse Pronote (espace parents)</label>
       <input name="pronote_url" value="{{ c.pronote_url }}" placeholder="https://0380000X.index-education.net/pronote/parent.html">
-      <p class="help">Dans l'ENT, ouvre Pronote puis copie l'adresse jusqu'à <code>parent.html</code>.</p>
     </fieldset>
     {% endfor %}
-    <p class="help">Le nom sert à choisir le bon enfant si ton compte parent en a plusieurs dans le même établissement.</p>
-    <div class="row"><button class="primary" type="submit">Enregistrer les enfants</button></div>
+    </div>
+    <p class="help">Adresse Pronote : dans l'ENT, ouvre Pronote puis copie l'adresse jusqu'à <code>parent.html</code>. Le nom sert à choisir le bon enfant si le compte parent en a plusieurs.</p>
+    <div class="row"><button class="primary" type="submit">Enregistrer</button></div>
     <p id="children-status" class="help" role="status"></p>
   </form>
 
-  <div class="card" id="qr-card">
-    <strong>Connexion Pronote par QR code</strong>
-    <p class="help">Si la connexion par l'ENT échoue (erreur EduConnect), connecte chaque enfant comme
-      l'appli mobile Pronote : dans Pronote sur ton PC (espace parents), clique sur l'icône
-      <b>QR code</b> en haut de la page, choisis un code à 4 chiffres, fais une capture d'écran du
-      QR code et envoie-la ici dans les 10 minutes. Ensuite, plus besoin de l'ENT.</p>
+  <div class="card set" id="pronote">
+    <div class="set-h"><span class="ico">🔑</span><div><h2>Connexion Pronote</h2><p class="help">Connexion par QR code, comme l'appli mobile Pronote, quand l'ENT refuse (erreur EduConnect).</p></div></div>
+    <div class="grid2">
     {% for c in children %}
-    <form class="qr-form" data-id="{{ c.id }}" style="border:1px solid var(--line);border-radius:10px;margin:1rem 0 0;padding:.6rem .9rem .9rem">
-      <div><b>{{ c.first_name }}</b> · <span class="qr-state">{% if c.qrcode %}connecté par QR code ✓{% else %}pas encore connecté par QR code{% endif %}</span></div>
-      <label>Capture d'écran ou photo du QR code</label>
-      <input type="file" name="image" accept="image/*" required>
-      <label>Code à 4 chiffres choisi dans Pronote</label>
-      <input name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required style="max-width:8rem">
-      <div class="row">
-        <button class="primary" type="submit">Connecter {{ c.first_name }}</button>
-        {% if c.qrcode %}<button type="button" class="qr-forget">Oublier cette connexion</button>{% endif %}
-      </div>
-      <p class="help qr-status" role="status"></p>
-    </form>
+    <details class="qr-box" {{ "open" if not c.qrcode }}>
+      <summary><b>{{ c.first_name }}</b> <span class="chip {{ 'okc' if c.qrcode else 'red' }} qr-state">{% if c.qrcode %}connecté ✓{% else %}pas connecté{% endif %}</span></summary>
+      <form class="qr-form" data-id="{{ c.id }}">
+        <label>Capture d'écran ou photo du QR code</label>
+        <input type="file" name="image" accept="image/*" required>
+        <label>Code à 4 chiffres choisi dans Pronote</label>
+        <input name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required style="max-width:8rem">
+        <div class="row">
+          <button class="primary" type="submit">{{ "Reconnecter" if c.qrcode else "Connecter" }} {{ c.first_name }}</button>
+          {% if c.qrcode %}<button type="button" class="qr-forget">Oublier</button>{% endif %}
+        </div>
+        <p class="help qr-status" role="status"></p>
+      </form>
+    </details>
     {% endfor %}
+    </div>
+    <p class="help">Dans Pronote sur le PC (espace parents), clique sur l'icône <b>QR code</b> en haut, choisis un code à 4 chiffres,
+      fais une capture du QR code et envoie-la ici dans les 10 minutes.</p>
   </div>
 
-  <form class="card" id="form" autocomplete="off">
+  <form class="card set" id="famille" autocomplete="off">
+    <div class="set-h"><span class="ico">👪</span><div><h2>Famille</h2><p class="help">Les personnes que l'appli peut inviter aux rendez-vous créés dans Google Agenda.</p></div></div>
+    <div id="members">
+      {% for m in members %}
+      <div class="member"><input name="name" value="{{ m.name }}" placeholder="Prénom"><input name="email" type="email" value="{{ m.email }}" placeholder="adresse e-mail">
+        <label class="pick" title="Coché : proposé par défaut"><input type="checkbox" name="invite" {{ "checked" if m.invite is not defined or m.invite }}> par défaut</label>
+        <button type="button" class="del" title="Retirer">✕</button></div>
+      {% endfor %}
+    </div>
+    <template id="member-tpl"><div class="member"><input name="name" placeholder="Prénom"><input name="email" type="email" placeholder="adresse e-mail">
+      <label class="pick" title="Coché : proposé par défaut"><input type="checkbox" name="invite" checked> par défaut</label>
+      <button type="button" class="del" title="Retirer">✕</button></div></template>
+    <div class="row"><button type="button" id="add-member">＋ Ajouter une personne</button><button class="primary" type="submit">Enregistrer</button></div>
+    <p id="fam-status" class="help" role="status"></p>
+  </form>
+
+  <form class="card set" id="agenda" autocomplete="off">
+    <div class="set-h"><span class="ico">📅</span><div><h2>Google Agenda</h2>
+      <p class="help">Pour créer les rendez-vous dans ton agenda avec les rappels 1 semaine et 1 jour avant, et envoyer les invitations.
+        État : <b id="ag-state" class="{{ 'okt' if agenda_url else 'badt' }}">{{ "relié ✓" if agenda_url else "pas encore relié" }}</b></p></div></div>
+    <details {{ "open" if not agenda_url }}>
+      <summary><b>Le relier (5 minutes, une seule fois, sur un PC)</b></summary>
+      <ol class="steps">
+        <li>Ouvre <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a> avec ton compte Google : un nouveau projet s'ouvre.</li>
+        <li>Efface le contenu et colle ce code (il contient un code secret propre à ton appli) :
+          <textarea id="script" readonly rows="6">{{ script }}</textarea>
+          <button type="button" id="copy-script">📋 Copier le code</button></li>
+        <li>Clique sur <b>Déployer › Nouveau déploiement</b>, type <b>Application Web</b>, « Exécuter en tant que : <b>moi</b> », « Qui a accès : <b>Tout le monde</b> », puis <b>Déployer</b>. Google demande d'autoriser l'accès à ton agenda : accepte (lien « Paramètres avancés » si Google affiche un avertissement, c'est ton propre script).</li>
+        <li>Copie l'<b>URL de l'application Web</b> (elle finit par <code>/exec</code>) et colle-la ci-dessous.</li>
+      </ol>
+    </details>
+    <label for="ag-url">URL de l'application Web</label>
+    <input id="ag-url" name="url" value="{{ agenda_url }}" placeholder="https://script.google.com/macros/s/…/exec">
+    <div class="row"><button class="primary" type="submit">Enregistrer</button><button type="button" id="ag-test">Tester</button></div>
+    <p id="ag-status" class="help" role="status"></p>
+    <p class="help">Les rappels s'appliquent à ton agenda. Les invités reçoivent une invitation et gardent leurs propres rappels.</p>
+  </form>
+
+  <form class="card set" id="claude" autocomplete="off">
+    <div class="set-h"><span class="ico">🤖</span><div><h2>Claude</h2><p class="help">Résumés des messages, des cours, fiches et exercices. <span id="status" role="status">Mode actuel : {{ claude.mode }}.</span></p></div></div>
     <label for="token">Jeton Claude (abonnement)</label>
     <input id="token" name="claude_token" type="password" placeholder="{{ claude.claude_token and 'enregistré ' ~ claude.claude_token or 'sk-ant-oat01-…' }}">
-    <p class="help">Comme pour Rameur : sur ton PC, lance <code>claude setup-token</code>, connecte-toi et colle
-      le jeton ici. Il reste sur le serveur et n'est jamais renvoyé au téléphone. Les résumés sont
-      comptés dans ton abonnement Claude.</p>
-
-    <label for="model">Modèle</label>
-    <select id="model" name="model">
-      {% for m in claude.models %}<option value="{{ m }}" {{ "selected" if m == claude.model }}>{{ m }}</option>{% endfor %}
-    </select>
-
-    <label for="key">Clé API Anthropic (facultatif, payant à l'usage)</label>
-    <input id="key" name="api_key" type="password" placeholder="{{ claude.api_key and 'enregistrée ' ~ claude.api_key or 'vide : on utilise le jeton' }}">
-    <p class="help">Si une clé est enregistrée, elle est utilisée à la place du jeton.</p>
-
+    <p class="help">Sur ton PC, lance <code>claude setup-token</code>, connecte-toi et colle le jeton ici. Il reste sur le serveur.</p>
+    <div class="row">
+      <div style="flex:1;min-width:160px"><label for="model">Modèle</label>
+        <select id="model" name="model">
+          {% for m in claude.models %}<option value="{{ m }}" {{ "selected" if m == claude.model }}>{{ m }}</option>{% endfor %}
+        </select></div>
+      <div style="flex:2;min-width:200px"><label for="key">Clé API (facultatif, payant à l'usage)</label>
+        <input id="key" name="api_key" type="password" placeholder="{{ claude.api_key and 'enregistrée ' ~ claude.api_key or 'vide : on utilise le jeton' }}"></div>
+    </div>
     <div class="row">
       <button class="primary" type="submit">Enregistrer</button>
       <button type="button" id="test">Tester</button>
       <button type="button" id="clear-token">Effacer le jeton</button>
       <button type="button" id="clear-key">Effacer la clé</button>
     </div>
-    <p id="status" class="help" role="status">Mode actuel : {{ claude.mode }}.</p>
   </form>
-  <form class="card" id="parent-form" autocomplete="off">
-    <strong>Code parent</strong>
-    <p class="help">Il permet d'afficher les réponses des exercices « S'entraîner » en même temps que les questions.
-      Sans lui, l'enfant ne voit les réponses qu'après avoir validé l'exercice.</p>
-    <label for="pc-old">Ancien code (seulement pour le changer)</label>
-    <input id="pc-old" name="old" type="password" inputmode="numeric" maxlength="8">
-    <label for="pc-new">Nouveau code (4 à 8 chiffres)</label>
-    <input id="pc-new" name="code" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" required>
+
+  <form class="card set" id="code" autocomplete="off">
+    <div class="set-h"><span class="ico">🔒</span><div><h2>Code parent</h2><p class="help">Affiche les réponses des exercices « S'entraîner » et efface les résultats.
+      {% if parent_code_set %}<b class="okt">Code enregistré ✓</b>{% else %}<b class="badt">Pas encore de code</b>{% endif %}</p></div></div>
+    <div class="row">
+      <div style="flex:1;min-width:140px"><label for="pc-old">Ancien code</label>
+        <input id="pc-old" name="old" type="password" inputmode="numeric" maxlength="8" placeholder="{{ 'pour le changer' if parent_code_set else 'aucun' }}"></div>
+      <div style="flex:1;min-width:140px"><label for="pc-new">Nouveau code (4 à 8 chiffres)</label>
+        <input id="pc-new" name="code" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" required></div>
+    </div>
     <div class="row"><button class="primary" type="submit">Enregistrer le code</button></div>
     <p id="pc-status" class="help" role="status"></p>
   </form>
-  <div class="card" id="native" hidden>
-    <strong>Appli Android</strong>
-    <p class="help">Connexion : <b id="mode"></b> · serveur utilisé : <code id="server"></code></p>
-    <p class="help">« Local » sert à la maison (adresse du CasaOS sur le wifi), « Tailscale » à l'extérieur.
-      Si l'adresse choisie ne répond pas, l'appli essaie l'autre toute seule.</p>
+
+  <div class="card set" id="appli" hidden>
+    <div class="set-h"><span class="ico">📱</span><div><h2>Appli Android</h2><p class="help">Connexion : <b id="mode"></b> · serveur : <code id="server"></code></p></div></div>
+    <p class="help">« Local » à la maison (CasaOS sur le wifi), « Tailscale » à l'extérieur. Si l'adresse choisie ne répond pas, l'appli essaie l'autre.</p>
     <button type="button" id="change-server">Changer le mode ou les adresses</button>
   </div>
-</main>
+  </div>
+</div>
 <script>
 for (const f of document.querySelectorAll(".qr-form")) {
   const status = f.querySelector(".qr-status");
@@ -113,7 +159,7 @@ for (const f of document.querySelectorAll(".qr-form")) {
       const res = await fetch(`/api/children/${f.dataset.id}/qrcode`, { method: "POST", body: new FormData(f) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || `Erreur ${res.status}`);
-      f.querySelector(".qr-state").textContent = "connecté par QR code ✓";
+      const st = f.closest("details").querySelector(".qr-state"); st.textContent = "connecté ✓"; st.className = "chip okc qr-state";
       status.textContent = "Connecté ✓ Récupération Pronote relancée." + (data.children && data.children.length ? ` (${data.children.join(", ")})` : "");
       f.reset();
     } catch (err) { status.style.color = "var(--bad)"; status.textContent = err.message; }
@@ -121,16 +167,16 @@ for (const f of document.querySelectorAll(".qr-form")) {
   const forget = f.querySelector(".qr-forget");
   if (forget) forget.addEventListener("click", async () => {
     await fetch(`/api/children/${f.dataset.id}/qrcode`, { method: "DELETE" });
-    f.querySelector(".qr-state").textContent = "pas encore connecté par QR code";
+    const st = f.closest("details").querySelector(".qr-state"); st.textContent = "pas connecté"; st.className = "chip red qr-state";
     forget.remove();
   });
 }
 </script>
 <script>
-const childrenForm = document.getElementById("children-form"), childrenStatus = document.getElementById("children-status");
+const childrenForm = document.getElementById("enfants"), childrenStatus = document.getElementById("children-status");
 childrenForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const items = [...childrenForm.querySelectorAll("fieldset")].map((f) => ({
+  const items = [...childrenForm.querySelectorAll("fieldset.kid")].map((f) => ({
     id: f.dataset.id,
     first_name: f.querySelector("[name=first_name]").value,
     last_name: f.querySelector("[name=last_name]").value,
@@ -145,7 +191,7 @@ childrenForm.addEventListener("submit", async (e) => {
     childrenStatus.textContent = "Enregistré ✓ Récupération Pronote relancée avec ces réglages.";
   } catch (err) { childrenStatus.style.color = "var(--bad)"; childrenStatus.textContent = err.message; }
 });
-const pcForm = document.getElementById("parent-form"), pcStatus = document.getElementById("pc-status");
+const pcForm = document.getElementById("code"), pcStatus = document.getElementById("pc-status");
 pcForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -157,12 +203,13 @@ pcForm.addEventListener("submit", async (e) => {
   } catch (err) { pcStatus.style.color = "var(--bad)"; pcStatus.textContent = err.message; }
 });
 if (window.PronoteNative) {
-  document.getElementById("native").hidden = false;
+  document.getElementById("appli").hidden = false;
+  document.querySelector(".native-only").hidden = false;
   document.getElementById("server").textContent = PronoteNative.serverUrl();
   document.getElementById("mode").textContent = PronoteNative.mode && PronoteNative.mode() === "tailscale" ? "Tailscale" : "Local";
   document.getElementById("change-server").onclick = () => PronoteNative.changeServer();
 }
-const form = document.getElementById("form"), statusEl = document.getElementById("status");
+const form = document.getElementById("claude"), statusEl = document.getElementById("status");
 const show = (text, bad) => { statusEl.textContent = text; statusEl.style.color = bad ? "var(--bad)" : ""; };
 async function save(body) {
   const res = await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -192,6 +239,63 @@ document.getElementById("test").onclick = async (e) => {
   } catch (err) { show(err.message, true); }
   e.target.disabled = false;
 };
+</script>
+<script>
+// Famille
+const fam = document.getElementById("famille"), famStatus = document.getElementById("fam-status"), list = document.getElementById("members");
+const bindDel = (row) => row.querySelector(".del").onclick = () => row.remove();
+list.querySelectorAll(".member").forEach(bindDel);
+document.getElementById("add-member").onclick = () => {
+  list.appendChild(document.getElementById("member-tpl").content.cloneNode(true));
+  const row = list.lastElementChild; bindDel(row); row.querySelector("[name=name]").focus();
+};
+fam.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const items = [...list.querySelectorAll(".member")].map((r) => ({
+    name: r.querySelector("[name=name]").value, email: r.querySelector("[name=email]").value,
+    invite: r.querySelector("[name=invite]").checked }));
+  try {
+    const res = await fetch("/api/famille", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(items) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    famStatus.style.color = ""; famStatus.textContent = `Enregistré ✓ (${data.members.length} personne${data.members.length > 1 ? "s" : ""})`;
+  } catch (err) { famStatus.style.color = "var(--bad)"; famStatus.textContent = err.message; }
+});
+// Google Agenda
+const ag = document.getElementById("agenda"), agStatus = document.getElementById("ag-status"), agState = document.getElementById("ag-state");
+const agShow = (t, bad) => { agStatus.textContent = t; agStatus.style.color = bad ? "var(--bad)" : ""; };
+document.getElementById("copy-script").onclick = async (e) => {
+  const ta = document.getElementById("script");
+  try { await navigator.clipboard.writeText(ta.value); } catch (err) { ta.select(); document.execCommand("copy"); }
+  e.target.textContent = "Copié ✓";
+};
+ag.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const res = await fetch("/api/agenda", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: ag.url.value }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    agState.textContent = data.url ? "adresse enregistrée, clique sur Tester" : "pas encore relié";
+    agShow("Enregistré ✓");
+  } catch (err) { agShow(err.message, true); }
+});
+document.getElementById("ag-test").onclick = async (e) => {
+  e.target.disabled = true; agShow("Test en cours…");
+  try {
+    const res = await fetch("/api/agenda/test", { method: "POST" });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || res.statusText);
+    agShow("Le script répond ✓ Agenda : " + d.calendar); agState.textContent = "relié ✓"; agState.className = "okt";
+  } catch (err) { agShow(err.message, true); }
+  e.target.disabled = false;
+};
+// Section active dans le menu
+const links = [...document.querySelectorAll(".set-nav a")];
+const obs = new IntersectionObserver((entries) => {
+  for (const en of entries) if (en.isIntersecting)
+    links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + en.target.id));
+}, { rootMargin: "-30% 0px -60% 0px" });
+document.querySelectorAll(".set").forEach((s) => obs.observe(s));
 </script>
 </body>
 </html>

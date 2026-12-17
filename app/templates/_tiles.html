@@ -18,7 +18,8 @@
       </h3>
       {% for k in ["veille", "jour"] %}{% set box = c.messages[k] %}{% set d = box.summary %}
       <div class="view" data-view="{{ k }}" {{ "hidden" if c.defaults.messages != k }}>
-        <div class="big">{{ box.list | length }} <small>message{{ "s" if box.list | length > 1 }} {{ box.label }}</small></div>
+        {% set to_read = box.list | rejectattr("read") | list %}{% set nread = box.list | length - to_read | length %}
+        <div class="big">{{ to_read | length }} <small>message{{ "s" if to_read | length > 1 }} {{ box.label }}{% if nread %} à lire · {{ nread }} déjà lu{{ "s" if nread > 1 }}{% endif %}</small></div>
         {% if not box.list %}
           <p class="empty">Rien reçu {{ box.label }}.</p>
           {% if not c.informations_ok %}<p class="error">Informations Pronote non lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
@@ -31,8 +32,12 @@
               {% set todo = d.text | section("À faire") %}{% if todo and "rien à faire" not in todo | lower %}<div class="todo"><b>À faire</b>{{ todo | md }}</div>{% endif %}
             {% endif %}
           {% elif d.status == "error" %}<p class="error">Résumé impossible : {{ d.error }}</p>{% endif %}
+          {% if not to_read %}<p class="empty">Tout est lu ✓</p>{% endif %}
           <ul class="list">
-            {% for m in box.list[:(50 if full else 5)] %}<li><span>{% if m.unread %}<span class="dot"></span>{% endif %}{{ m.title }}<br><span class="who">{{ m.author }}</span></span><span class="who">{{ m.date[11:16].replace(":", "h") }}</span></li>{% endfor %}
+            {% for m in to_read[:(50 if full else 5)] %}{% set dl = (m.dates or []) | selectattr("deadline") | first %}<li><span>{% if m.unread %}<span class="dot"></span>{% endif %}{{ m.title }}<br><span class="who">{{ m.author }}</span>
+              {% if m.event %}<span class="chip cal ok">📅 {{ m.event.date | frdt }}</span>{% elif dl %}<a class="chip cal" href="/agenda/nouveau?child={{ c.id }}&key={{ m.key | urlencode }}&back={{ (back or '/') | urlencode }}">⏰ avant le {{ dl.date | frdt }} · 📅</a>{% endif %}</span>
+              <span class="li-end"><span class="who">{{ m.date[11:16].replace(":", "h") }}</span>
+              <form method="post" action="/messages/{{ c.id }}/lu?key={{ m.key | urlencode }}&back={{ (back or '/') | urlencode }}"><button type="submit" class="mini" title="Marquer comme lu">✓</button></form></span></li>{% endfor %}
           </ul>
           <a class="more" href="/enfant/{{ c.id }}#msg" data-go="msg">Détail des messages →</a>
         {% endif %}

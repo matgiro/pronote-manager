@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import children as children_mod, claude, daily, fetcher, qrlogin, revision
+from . import agenda, children as children_mod, claude, daily, fetcher, qrlogin, revision
 from . import training as training_mod
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown, section
@@ -243,6 +243,9 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     settings = settings or load_settings()
     service = Service(settings, client_factory or fetcher.make_client, ask=ask)
     parent_code = training_mod.ParentCode(settings.data_dir)
+    family = agenda.Family(settings.data_dir)
+    obs_reads = agenda.ReadMarks(Path(settings.data_dir) / "observations-lues.json")
+    msg_reads = agenda.ReadMarks(Path(settings.data_dir) / "messages-lus.json")
     scheduler = BackgroundScheduler(timezone=service.tz)
 
     @asynccontextmanager
@@ -279,13 +282,22 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         if data is None:
             return view
         yesterday = daily.previous_day(today)
+        read_msgs, events = msg_reads.get(child.id), family.events()
+
+        def msgs(items: list[dict]) -> list[dict]:
+            daily.mark_read(items, read_msgs)
+            for m in items:
+                m["dates"] = agenda.find_dates(f"{m['title']}\n{m.get('content') or ''}", today)
+                m["event"] = events.get(f"{child.id}|{m['key']}")
+            return items
+
         view.update({
             "fetched_at": data.get("fetched_at"),
             "school": _pretty_name(data.get("school")), "class_name": data.get("class_name"),
             "messages": {
-                "jour": {"list": daily.day_messages(data, today), "label": "aujourd'hui",
+                "jour": {"list": msgs(daily.day_messages(data, today)), "label": "aujourd'hui",
                          "summary": service.store.daily(snap, child.id, today.isoformat())},
-                "veille": {"list": daily.day_messages(data, yesterday), "label": "hier",
+                "veille": {"list": msgs(daily.day_messages(data, yesterday)), "label": "hier",
                            "summary": service.store.daily(snap, child.id, yesterday.isoformat())},
             },
             "horaires": {"jour": daily.schedule(data, today), "demain": daily.next_day(data, today)},
@@ -294,14 +306,14 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "informations_error": data.get("informations_error"),
             "informations_count": len(data.get("informations") or []),
         })
-        read_ids = _read_observations(child.id)
+        read_ids = obs_reads.get(child.id)
         view["observations_recent"] = daily.recent_observations(data, today, read_ids=read_ids)
         if full:
             older = today - dt.timedelta(days=settings.informations_days)
             all_tests = daily.upcoming_tests(data, today)
             homework = daily.homework_groups(data, today, all_tests)
             view.update({
-                "older_messages": [m for m in daily.received_messages(data, older) if m["date"][:10] < yesterday.isoformat()],
+                "older_messages": msgs([m for m in daily.received_messages(data, older) if m["date"][:10] < yesterday.isoformat()]),
                 "homework_groups": homework,
                 "homework_todo": sum(len(g["items"]) for g in homework if not g.get("done")),
                 "grade_rows": daily.grade_rows(data), "average": daily.recent_average(data),
@@ -368,7 +380,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                  "files": fs} for s, fs in sorted(by_subject.items())]
 
     def _tabs(active: str) -> list[dict]:
-        tabs = [{"href": "/", "label": "Les deux" if len(settings.children) == 2 else "Tous", "active": active == ""}]
+        tabs = [{"href": "/", "label": "Les deux" if len(settings.children) == 2 else "Tous", "active": active == "",
+                 "settings": active == "settings"}]
         tabs += [{"href": f"/enfant/{c.id}", "label": c.first_name or c.display_name, "active": active == c.id,
                   "color": COLORS[i % len(COLORS)]} for i, c in enumerate(settings.children)]
         return tabs
@@ -404,31 +417,118 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             raise HTTPException(404, "Pièce jointe introuvable")
         return FileResponse(path, filename=name, content_disposition_type="inline")
 
-    def _read_observations_path() -> Path:
-        return Path(settings.data_dir) / "observations-lues.json"
+    def _safe_back(back: str, default: str) -> str:
+        return back if back.startswith("/") and not back.startswith("//") else default
 
-    def _read_observations(child_id: str) -> set[str]:
-        try:
-            return set(json.loads(_read_observations_path().read_text(encoding="utf-8")).get(child_id, []))
-        except (OSError, ValueError):
-            return set()
+    def _child_or_404(child_id: str):
+        child = next((c for c in settings.children if c.id == child_id), None)
+        if child is None:
+            raise HTTPException(404, "Enfant inconnu")
+        return child
 
     @app.post("/observations/{child_id}/{obs_id}/lue")
     def mark_observation_read(child_id: str, obs_id: str, back: str = ""):
         """Marque une observation comme lue dans l'appli (elle quitte la liste rouge et l'accueil)."""
-        if not any(c.id == child_id for c in settings.children):
-            raise HTTPException(404, "Enfant inconnu")
-        path = _read_observations_path()
+        _child_or_404(child_id)
+        obs_reads.add(child_id, obs_id)
+        return RedirectResponse(_safe_back(back, f"/enfant/{child_id}#obs"), status_code=303)
+
+    @app.post("/messages/{child_id}/lu")
+    def mark_message_read(child_id: str, key: str, back: str = "", undo: str = ""):
+        """✓ Lu sur un message : il quitte l'accueil et passe en gris dans l'espace de l'enfant."""
+        _child_or_404(child_id)
+        (msg_reads.remove if undo else msg_reads.add)(child_id, key)
+        return RedirectResponse(_safe_back(back, f"/enfant/{child_id}#msg"), status_code=303)
+
+    def _find_message(child_id: str, key: str) -> dict | None:
+        data = service.store.snapshot()["children"].get(child_id) or {}
+        return next((m for m in daily.received_messages(data) if m["key"] == key), None)
+
+    def _agenda_page(request, child, message, key, back, form=None, error=None, done=None, link=None):
+        today = service.today()
+        dates = agenda.find_dates(f"{message['title']}\n{message.get('content') or ''}", today) if message else []
+        if form is None:
+            first = dates[0] if dates else {"date": (today + dt.timedelta(days=1)).isoformat(), "time": "", "deadline": False}
+            name = child.first_name or child.display_name
+            title = message["title"] if message else ""
+            if first.get("deadline"):
+                title = f"Réponse attendue : {title}"
+            body = ""
+            if message:
+                body = f"{message['category']} · {message['author']} · reçu le {fr_datetime(message['date'])}\n\n{message.get('content') or ''}"
+                if settings.public_url:
+                    body += f"\n\n{settings.public_url.rstrip('/')}/enfant/{child.id}#msg"
+            form = {"title": f"{name} – {title}" if title else name, "date": first["date"], "time": first.get("time", ""),
+                    "duration": 60, "description": body.strip(),
+                    "guests": [m["email"] for m in family.members() if m.get("invite", True)],
+                    "reminders": [r["minutes"] for r in agenda.REMINDERS]}
+        return TEMPLATES.TemplateResponse(request, "agenda.html", {
+            "child": child, "message": message, "key": key, "back": back, "form": form, "dates": dates,
+            "members": family.members(), "reminders": agenda.REMINDERS, "linked": bool(family.agenda().get("url")),
+            "error": error, "done": done, "link": link, "tabs": _tabs(child.id),
+            "today_label": _fr_long_date(today), "updated_at": None,
+        })
+
+    @app.get("/agenda/nouveau", response_class=HTMLResponse)
+    def agenda_new(request: Request, child: str, key: str = "", back: str = ""):
+        c = _child_or_404(child)
+        message = _find_message(child, key) if key else None
+        return _agenda_page(request, c, message, key, _safe_back(back, f"/enfant/{child}#msg"))
+
+    @app.post("/agenda/nouveau", response_class=HTMLResponse)
+    async def agenda_create(request: Request, child: str, key: str = "", back: str = ""):
+        c = _child_or_404(child)
+        raw = await request.form()
+        form = {k: raw.get(k) for k in ("title", "date", "time", "duration", "description")}
+        form["guests"], form["reminders"] = raw.getlist("guests"), [int(x) for x in raw.getlist("reminders") if x.isdigit()]
+        message = _find_message(child, key) if key else None
+        back = _safe_back(back, f"/enfant/{child}#msg")
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
-        ids = set(data.get(child_id, [])) | {obs_id}
-        data[child_id] = sorted(ids)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        target = back if back.startswith("/") and not back.startswith("//") else f"/enfant/{child_id}#obs"
-        return RedirectResponse(target, status_code=303)
+            event = agenda.build_event(form, service.tz, family.members())
+        except ValueError as exc:
+            return _agenda_page(request, c, message, key, back, form, error=str(exc))
+        cfg = family.agenda()
+        if not cfg.get("url"):
+            return _agenda_page(request, c, message, key, back, form, link=agenda.google_link(event))
+        try:
+            await run_in_threadpool(agenda.create_event, cfg, event)
+        except agenda.AgendaError as exc:
+            return _agenda_page(request, c, message, key, back, form, error=str(exc), link=agenda.google_link(event))
+        if key:
+            family.remember_event(f"{child}|{key}", {"date": event["date"], "time": event.get("time", ""),
+                                                    "title": event["title"], "guests": event["guests"],
+                                                    "created": dt.datetime.now(service.tz).isoformat(timespec="minutes")})
+        return _agenda_page(request, c, message, key, back, form, done=event)
+
+    @app.get("/api/famille")
+    def get_family():
+        return {"members": family.members(), "agenda": {"url": family.agenda().get("url", "")}}
+
+    @app.post("/api/famille")
+    def save_family(body: list[dict] = Body(...)):
+        try:
+            return {"members": family.save_members(body)}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/agenda")
+    def save_agenda(body: dict = Body(...)):
+        try:
+            cfg = family.save_agenda(body.get("url", ""))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"url": cfg.get("url", "")}
+
+    @app.post("/api/agenda/test")
+    def test_agenda():
+        try:
+            return {"ok": True, "calendar": agenda.ping(family.agenda())}
+        except agenda.AgendaError as exc:
+            raise HTTPException(502, str(exc)) from None
+
+    @app.get("/agenda/script.gs", response_class=PlainTextResponse)
+    def agenda_script():
+        return agenda.script_code(family.agenda()["secret"])
 
     @app.get("/api/debug/presence/{child_id}")
     def debug_presence(child_id: str):
@@ -535,10 +635,16 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request):
+        snap = service.store.snapshot()
         return TEMPLATES.TemplateResponse(request, "settings.html", {
+            "tabs": _tabs("settings"), "today_label": _fr_long_date(service.today()),
+            "updated_at": snap.get("updated_at"), "back": "/settings",
             "claude": service.claude.public(),
             "children": [dict(c, qrcode=service.tokens.status(c["id"])) for c in children_mod.public(settings)],
             "ents": children_mod.ent_choices(),
+            "members": family.members(), "agenda_url": family.agenda().get("url", ""),
+            "script": agenda.script_code(family.agenda()["secret"]),
+            "parent_code_set": parent_code.is_set(),
         })
 
     @app.get("/api/children")

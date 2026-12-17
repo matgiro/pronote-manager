@@ -9,7 +9,7 @@
 </div>
 <nav class="tabs">
   {% for t in tabs %}<a href="{{ t.href }}" class="{{ t.color or '' }} {{ 'on' if t.active }}">{{ t.label }}</a>{% endfor %}
-  <a href="/settings" class="gear" title="Réglages">⚙</a>
+  <a href="/settings" class="gear {{ 'on' if tabs and tabs[0].settings }}" title="Réglages">⚙</a>
 </nav>
 <div id="activity" class="activity" hidden aria-live="polite"></div>
 <script>

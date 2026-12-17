@@ -75,7 +75,9 @@ class FakeClient:
             id=i, title=title, author="Principal adjoint", read=read, survey=False, category="Information",
             start_date=t - dt.timedelta(days=days), creation_date=t - dt.timedelta(days=days), content=text,
             attachments=[NS(name="circulaire.pdf", url="https://exemple/circulaire.pdf")] if i == "i1" else [])
-        return [mk("i1", "Conseil de classe", 0, "Le conseil de classe aura lieu jeudi à 17h."),
+        coupon = self.today + dt.timedelta(days=5)
+        return [mk("i1", "Conseil de classe", 0, "Le conseil de classe aura lieu jeudi à 17h. "
+                   f"Merci de rendre le coupon réponse avant le {coupon:%d/%m}."),
                 mk("i2", "Photo de classe", 3, "Les photos sont disponibles.", read=True),
                 mk("i3", "Rentrée", 60, "Bonne rentrée")]
 

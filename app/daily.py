@@ -16,7 +16,7 @@ def received_messages(data: dict[str, Any], since: dt.date | None = None) -> lis
     for info in data.get("informations") or []:
         if info["date"] >= since_iso:
             messages.append({
-                "kind": "info", "id": info["id"], "title": info["title"], "author": info["author"],
+                "kind": "info", "id": info["id"], "key": f"i:{info['id']}", "title": info["title"], "author": info["author"],
                 "category": info.get("category") or "Information", "date": info["date"],
                 "unread": not info.get("read", True), "content": info.get("content", ""),
                 "attachments": info.get("attachments") or [], "survey": info.get("survey", False),
@@ -26,11 +26,20 @@ def received_messages(data: dict[str, Any], since: dt.date | None = None) -> lis
             if m["author"] == "Moi" or m["date"] < since_iso:
                 continue
             messages.append({
-                "kind": "discussion", "id": disc["id"], "title": disc["subject"], "author": m["author"],
+                "kind": "discussion", "id": disc["id"], "key": f"d:{disc['id']}:{m['date'][:16]}", "title": disc["subject"], "author": m["author"],
                 "category": "Messagerie", "date": m["date"], "unread": bool(disc.get("unread")),
                 "content": m.get("content", ""), "attachments": [], "survey": False,
             })
     messages.sort(key=lambda m: m["date"], reverse=True)
+    return messages
+
+
+def mark_read(messages: list[dict[str, Any]], read_keys: set[str]) -> list[dict[str, Any]]:
+    """Ajoute « read » : message marqué comme lu dans l'appli (✓ Lu)."""
+    for m in messages:
+        m["read"] = m["key"] in read_keys
+        if m["read"]:
+            m["unread"] = False
     return messages
 
 

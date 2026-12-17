@@ -133,7 +133,7 @@ def test_settings(settings):
         assert bad.status_code == 400
         ok = client.post("/api/settings", json={"claude_token": "sk-ant-oat01-secret-abcd", "model": "opus"}).json()
         assert ok["claude_token"] == "…abcd" and ok["model"] == "opus" and ok["mode"] == "abonnement"
-        assert "secret" not in client.get("/settings").text
+        assert "oat01-secret" not in client.get("/settings").text
         cfg = app.state.service.claude.config()
         assert cfg["token"] == "sk-ant-oat01-secret-abcd"
         assert client.post("/api/settings", json={"claude_token": ""}).json()["claude_token"] is None
@@ -247,12 +247,12 @@ def test_qrcode_login(settings, tmp_path, monkeypatch):
     # API
     app = create_app(settings, start_scheduler=False)
     with TestClient(app) as client:
-        assert "Connexion Pronote par QR code" in client.get("/settings").text
+        assert "Connexion Pronote" in client.get("/settings").text
         res = client.post("/api/children/college/qrcode", data={"qr_text": json.dumps(qr), "pin": "12"})
         assert res.status_code == 400 and "4 chiffres" in res.json()["detail"]
         res = client.post("/api/children/college/qrcode", data={"qr_text": json.dumps(qr), "pin": "1234"})
         assert res.status_code == 200, res.text
-        assert "connecté par QR code ✓" in client.get("/settings").text
+        assert "connecté ✓" in client.get("/settings").text
         assert client.delete("/api/children/college/qrcode").status_code == 200
 
 
@@ -359,3 +359,108 @@ def test_default_views():
     assert daily.default_views(at(12)) == {"messages": "jour", "horaires": "jour"}
     assert daily.default_views(at(19)) == {"messages": "jour", "horaires": "demain"}
     assert daily.default_views(at(23)) == {"messages": "jour", "horaires": "demain"}
+
+
+def test_find_dates():
+    from app.agenda import find_dates
+
+    text = ("Merci de rendre le coupon réponse avant le vendredi 19 décembre. "
+            "Réunion parents-professeurs le 8 janvier à 18h30. Sortie le 12/01. Rentrée le 2 septembre.")
+    dates = find_dates(text, dt.date(2026, 12, 17))
+    assert dates[0] == {**dates[0], "date": "2026-12-19", "deadline": True}
+    assert {"date": "2027-01-08", "time": "18:30"}.items() <= dates[1].items()
+    assert [d["date"] for d in dates][2:] == ["2027-01-12", "2027-09-02"]
+
+    
+
+def test_messages_read_and_agenda(settings, monkeypatch):
+    from app import agenda
+
+    today = dt.date.today()
+    app = create_app(settings, client_factory=lambda c: FakeClient(today), start_scheduler=False)
+    service = app.state.service
+    service.ask = lambda prompt, cfg, system="": "## En bref\nRien."
+    with TestClient(app) as client:
+        service.refresh(background=False)
+        home = client.get("/").text
+        assert "Conseil de classe" in home and "⏰ avant le" in home  # date de réponse repérée
+        page = client.get("/enfant/college").text
+        assert "✓ Lu" in page and "Créer un rendez-vous" in page and "réponse attendue avant le" in page
+
+        # ✓ Lu : le message quitte l'accueil, reste en gris dans l'espace de l'enfant
+        res = client.post("/messages/college/lu?key=i:i1&back=/", follow_redirects=False)
+        assert res.status_code == 303 and res.headers["location"] == "/"
+        home = client.get("/").text
+        assert home.count("Conseil de classe") == 1 and "déjà lu" in home  # lycée seulement
+        page = client.get("/enfant/college").text
+        assert "↺ Remettre en non lu" in page
+        client.post("/messages/college/lu?key=i:i1&undo=1")
+        assert "↺ Remettre en non lu" not in client.get("/enfant/college").text
+
+        # Famille
+        assert client.post("/api/famille", json=[{"name": "Paul", "email": "pas-un-mail"}]).status_code == 400
+        res = client.post("/api/famille", json=[{"name": "Anne", "email": "anne@example.org"},
+                                                 {"name": "Paul", "email": "paul@example.org", "invite": False},
+                                                 {"name": "", "email": ""}])
+        assert [m["name"] for m in res.json()["members"]] == ["Anne", "Paul"]
+
+        # Formulaire pré-rempli : date de réponse, rappels, invités par défaut
+        form = client.get("/agenda/nouveau?child=college&key=i:i1").text
+        coupon = (today + dt.timedelta(days=5)).isoformat()
+        assert f'value="{coupon}"' in form and "Réponse attendue : Conseil de classe" in form
+        assert 'value="10080" checked' in form and 'value="1440" checked' in form
+        assert 'value="anne@example.org" checked' in form and 'value="paul@example.org" >' in form
+
+        # Pas encore relié : lien Google Agenda pré-rempli
+        body = {"title": "Lucas – coupon", "date": coupon, "time": "", "duration": "60", "description": "x",
+                "guests": ["anne@example.org", "intrus@example.org"], "reminders": ["10080", "1440"]}
+        res = client.post("/agenda/nouveau?child=college&key=i:i1", data=body).text
+        assert "calendar.google.com/calendar/render?action=TEMPLATE" in res and "anne%40example.org" in res
+        assert "intrus" not in res.split("calendar/render")[1].split('"')[0]
+
+        # Relié : le script reçoit l'événement avec rappels et invités connus seulement
+        assert client.post("/api/agenda", json={"url": "https://exemple.com/x"}).status_code == 400
+        client.post("/api/agenda", json={"url": "https://script.google.com/macros/s/abc/exec"})
+        sent = []
+        monkeypatch.setattr(agenda, "create_event", lambda cfg, ev: sent.append((cfg, ev)) or {"ok": True})
+        res = client.post("/agenda/nouveau?child=college&key=i:i1&back=/enfant/college", data={**body, "time": "18:30"}).text
+        assert "C'est dans ton agenda ✓" in res and "1 semaine avant et 1 jour avant" in res
+        cfg, ev = sent[0]
+        assert cfg["url"].endswith("/exec") and len(cfg["secret"]) > 10
+        assert ev["guests"] == ["anne@example.org"] and ev["reminders"] == [10080, 1440]
+        assert ev["all_day"] is False and ev["start"].startswith(coupon + "T18:30") and ev["end"][11:16] == "19:30"
+        page = client.get("/enfant/college").text
+        assert "📅 dans l'agenda" in page
+
+        # Réglages : sections, script avec le code secret
+        st = client.get("/settings").text
+        for sec in ("enfants", "pronote", "famille", "agenda", "claude", "code"):
+            assert f'id="{sec}"' in st
+        assert cfg["secret"] in st and "anne@example.org" in st and "relié ✓" in st
+        assert cfg["secret"] in client.get("/agenda/script.gs").text
+
+
+def test_agenda_script_call(monkeypatch):
+    from app import agenda
+
+    class Res:
+        def __init__(self, data, status=200, url="https://script.googleusercontent.com/echo"):
+            self.data, self.status_code, self.url = data, status, url
+
+        def json(self):
+            if self.data is None:
+                raise ValueError
+            return self.data
+
+    calls = []
+    monkeypatch.setattr(agenda.requests, "post", lambda url, data, headers, timeout: calls.append(data) or Res({"ok": True, "calendar": "Matthieu"}))
+    assert agenda.ping({"url": "https://script.google.com/macros/s/a/exec", "secret": "s3"}) == "Matthieu"
+    assert '"secret": "s3"' in calls[0]
+    monkeypatch.setattr(agenda.requests, "post", lambda *a, **k: Res({"ok": False, "error": "Code secret incorrect"}))
+    with pytest.raises(agenda.AgendaError, match="secret"):
+        agenda.ping({"url": "https://script.google.com/x", "secret": "s"})
+    monkeypatch.setattr(agenda.requests, "post", lambda *a, **k: Res(None, 200, "https://accounts.google.com/login"))
+    with pytest.raises(agenda.AgendaError, match="Tout le monde"):
+        agenda.ping({"url": "https://script.google.com/x", "secret": "s"})
+    with pytest.raises(agenda.AgendaError, match="pas encore relié"):
+        agenda.ping({"secret": "s"})

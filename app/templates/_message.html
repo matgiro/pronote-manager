@@ -1,10 +1,19 @@
-<details class="disc {{ 'unread' if m.unread }}" {{ "open" if open_all }}>
+{% set mback = (back or ('/enfant/' ~ child_id)) ~ '#msg' %}
+{% set dl = (m.dates or []) | selectattr("deadline") | first %}
+<details class="disc {{ 'unread' if m.unread }} {{ 'read' if m.read }}" {{ "open" if open_all and not m.read }}>
   <summary>
-    <span><span class="subj">{{ m.title }}</span><br><span class="date">{{ m.category }} · {{ m.author }}{% if m.survey %} · sondage{% endif %}</span></span>
+    <span><span class="subj">{% if m.read %}✓ {% endif %}{{ m.title }}</span><br><span class="date">{{ m.category }} · {{ m.author }}{% if m.survey %} · sondage{% endif %}</span>
+      {% if m.event %}<br><span class="chip cal ok">📅 dans l'agenda : {{ m.event.date | frdt }}{% if m.event.time %} {{ m.event.time.replace(":", "h") }}{% endif %}</span>
+      {% elif dl %}<br><span class="chip cal">⏰ réponse attendue avant le {{ dl.date | frdt }}</span>{% endif %}</span>
     <span class="date">{{ m.date | frdt }}</span>
   </summary>
   <div class="msg"><div class="body">{% if m.content %}{{ m.content }}{% else %}<span class="empty">Pronote n'a pas transmis le texte de ce message.</span>{% endif %}</div>
     {% for a in m.attachments %}<div><a href="{{ ('/pj/' ~ child_id ~ '/' ~ a.local) if a.local else a.url }}" target="_blank" rel="noopener">📎 {{ a.name }}</a></div>{% endfor %}
     {% if m.kind == "discussion" %}<div><a href="/discussions?voir=1#d-{{ m.id }}">Voir la discussion →</a></div>{% endif %}
+    <div class="msg-actions">
+      <form method="post" action="/messages/{{ child_id }}/lu?key={{ m.key | urlencode }}&back={{ mback | urlencode }}{% if m.read %}&undo=1{% endif %}">
+        <button type="submit" class="btnv light">{{ "↺ Remettre en non lu" if m.read else "✓ Lu" }}</button></form>
+      <a class="btnv cal" href="/agenda/nouveau?child={{ child_id }}&key={{ m.key | urlencode }}&back={{ mback | urlencode }}">📅 {{ "Ajouter encore à l'agenda" if m.event else "Créer un rendez-vous" }}</a>
+    </div>
   </div>
 </details>
