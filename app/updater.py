@@ -81,7 +81,8 @@ class Updater:
             "latest_date": st.get("latest_date"), "latest_message": st.get("latest_message"),
             "checked_at": st.get("checked_at"), "error": st.get("error"),
             "installing": st.get("installing"),
-            "new": bool(latest and latest != current),
+            "new": bool(latest and latest != current and st.get("relation") == "ahead"),
+            "relation": st.get("relation"),
         }
 
     def set_auto(self, auto: bool) -> dict[str, Any]:
@@ -100,10 +101,25 @@ class Updater:
             self._save(checked_at=self.now().isoformat(timespec="minutes"), error=f"GitHub injoignable : {exc}")
             raise UpdateError(f"GitHub injoignable : {exc}") from None
         commit = data.get("commit") or {}
-        self._save(latest_sha=data.get("sha"), latest_date=(commit.get("committer") or {}).get("date"),
+        latest, current = data.get("sha"), installed_version() or self.state().get("installed_sha")
+        # Plus récente que la version en place ? (évite de revenir en arrière si le code
+        # installé vient d'une branche pas encore fusionnée)
+        relation = "identical" if latest == current else "ahead" if not current else self._compare(current, latest)
+        self._save(latest_sha=latest, relation=relation, latest_date=(commit.get("committer") or {}).get("date"),
                    latest_message=(commit.get("message") or "").split("\n")[0][:200],
                    checked_at=self.now().isoformat(timespec="minutes"), error=None)
         return self.public()
+
+    @staticmethod
+    def _compare(current: str, latest: str) -> str:
+        """« ahead » si `latest` contient `current` et plus ; « behind », « diverged » sinon."""
+        try:
+            res = requests.get(f"https://api.github.com/repos/{REPO}/compare/{current}...{latest}",
+                               headers={"Accept": "application/vnd.github+json"}, timeout=20)
+            res.raise_for_status()
+            return res.json().get("status") or "unknown"
+        except (requests.RequestException, ValueError):
+            return "unknown"
 
     def install(self, restart: bool = True) -> dict[str, Any]:
         """Télécharge la branche principale, la dépose en pronote-manager-<commit>.zip et relance l'appli."""
@@ -113,6 +129,10 @@ class Updater:
             raise UpdateError("Mise à jour déjà en cours")
         try:
             info = self.check()
+            if info["relation"] == "identical":
+                raise UpdateError("Déjà à jour")
+            if info["relation"] == "behind":
+                raise UpdateError("La version installée est plus récente que celle de GitHub (pas encore fusionnée) : rien à faire")
             sha = info["latest"]
             try:
                 res = requests.get(f"https://codeload.github.com/{REPO}/zip/{sha}", timeout=120)

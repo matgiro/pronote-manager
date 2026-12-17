@@ -35,6 +35,8 @@ def casaos(tmp_path, monkeypatch):
     sha = "abcdef1234567890"
 
     def get(url, **kw):
+        if "/compare/" in url:
+            return Res({"status": "behind" if "older" in url else "ahead"})
         if "api.github.com" in url:
             return Res({"sha": sha, "commit": {"message": "Nouvelle fonction\n\ndétails", "committer": {"date": "2026-12-17T16:00:00Z"}}})
         assert url.endswith("/zip/" + sha)
@@ -78,3 +80,16 @@ def test_not_casaos(tmp_path):
     assert not u.available
     with pytest.raises(up.UpdateError):
         u.install(restart=False)
+
+
+def test_no_downgrade(casaos, tmp_path, monkeypatch):
+    """Code installé depuis une branche pas encore fusionnée : GitHub est « derrière », on ne touche à rien."""
+    root, sha = casaos
+    monkeypatch.setattr(up, "installed_version", lambda: "older-branch-commit")
+    u = up.Updater(tmp_path / "data", root=root)
+    info = u.check()
+    assert not info["new"] and info["relation"] == "behind"
+    done = []
+    monkeypatch.setattr(u, "install", lambda: done.append(1))
+    u.tick(dt.datetime(2026, 12, 18, 3, 17))
+    assert not done

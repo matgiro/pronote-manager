@@ -150,7 +150,7 @@
     {% if update.available %}
     <p>Version installée : <b>{{ update.current_short or "inconnue" }}</b>
       · sur GitHub : <b id="up-latest">{{ update.latest_short or "pas encore vérifié" }}</b>
-      <span id="up-state">{% if update.new %}<b class="badt">→ nouvelle version disponible</b>{% elif update.latest %}<b class="okt">à jour ✓</b>{% endif %}</span></p>
+      <span id="up-state">{% if update.new %}<b class="badt">→ nouvelle version disponible</b>{% elif update.relation == "behind" %}<b class="okt">version installée plus récente (pas encore fusionnée)</b>{% elif update.latest %}<b class="okt">à jour ✓</b>{% endif %}</span></p>
     <p class="help" id="up-msg">{% if update.latest_message %}Dernier changement : « {{ update.latest_message }} »{% endif %}{% if update.error %} · {{ update.error }}{% endif %}</p>
     <label class="pick"><input type="checkbox" id="up-auto" {{ "checked" if update.auto }}> Installer automatiquement la nuit (entre 3 h et 5 h)</label>
     <div class="row"><button type="button" id="up-check">Vérifier</button>
@@ -322,7 +322,7 @@ if (upStatus) {
   const upShow = (t, bad) => { upStatus.textContent = t; upStatus.style.color = bad ? "var(--bad)" : ""; };
   const render = (d) => {
     document.getElementById("up-latest").textContent = d.latest_short || "—";
-    document.getElementById("up-state").innerHTML = d.new ? '<b class="badt">→ nouvelle version disponible</b>' : '<b class="okt">à jour ✓</b>';
+    document.getElementById("up-state").innerHTML = d.new ? '<b class="badt">→ nouvelle version disponible</b>' : d.relation === "behind" ? '<b class="okt">version installée plus récente (pas encore fusionnée)</b>' : '<b class="okt">à jour ✓</b>';
     document.getElementById("up-msg").textContent = d.latest_message ? "Dernier changement : « " + d.latest_message + " »" : "";
   };
   document.getElementById("up-check").onclick = async (e) => {
