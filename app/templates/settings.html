@@ -146,7 +146,9 @@
   <div class="card set" id="appli" hidden>
     <div class="set-h"><span class="ico">📱</span><div><h2>Appli Android</h2><p class="help">Connexion : <b id="mode"></b> · serveur : <code id="server"></code></p></div></div>
     <p class="help">« Local » à la maison (CasaOS sur le wifi), « Tailscale » à l'extérieur. Si l'adresse choisie ne répond pas, l'appli essaie l'autre.</p>
-    <button type="button" id="change-server">Changer le mode ou les adresses</button>
+    <div class="row"><button type="button" id="change-server">Changer le mode ou les adresses</button>
+      <button type="button" id="check-update" hidden>Vérifier les mises à jour</button></div>
+    <p class="help" id="app-version"></p>
   </div>
   </div>
 </div>
@@ -209,6 +211,12 @@ if (window.PronoteNative) {
   document.getElementById("server").textContent = PronoteNative.serverUrl();
   document.getElementById("mode").textContent = PronoteNative.mode && PronoteNative.mode() === "tailscale" ? "Tailscale" : "Local";
   document.getElementById("change-server").onclick = () => PronoteNative.changeServer();
+  if (PronoteNative.checkUpdate) {
+    const up = document.getElementById("check-update"); up.hidden = false;
+    up.onclick = () => PronoteNative.checkUpdate();
+    document.getElementById("app-version").textContent = "Version de l'appli : " + PronoteNative.appVersion() +
+      ". Elle vérifie toute seule les nouvelles versions au démarrage (au plus toutes les 6 h).";
+  }
 }
 const form = document.getElementById("claude"), statusEl = document.getElementById("status");
 const show = (text, bad) => { statusEl.textContent = text; statusEl.style.color = bad ? "var(--bad)" : ""; };

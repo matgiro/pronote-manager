@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var serverDialogOpen = false
     private var triedOther = false
     private var pageFailed = false
+    private val updater by lazy { Updater(this) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,12 +88,15 @@ class MainActivity : Activity() {
         }
 
         if (localUrl().isEmpty() && tailscaleUrl().isEmpty()) askServer(null) else open()
+        updater.check(manual = false)  // nouvelle version de l'APK ? (au plus toutes les 6 h)
     }
 
     // Au retour dans l'appli, on recharge pour voir les nouveaux messages
     override fun onRestart() {
         super.onRestart()
         if (serverUrl().isNotEmpty()) web.reload()
+        updater.resumePendingInstall()
+        updater.check(manual = false)
     }
 
     // Retour : page précédente, sinon on met l'appli en arrière-plan sans la fermer
@@ -178,6 +182,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun changeServer() = runOnUiThread { askServer(null) }
         @JavascriptInterface fun serverUrl(): String = this@MainActivity.serverUrl()
         @JavascriptInterface fun mode(): String = this@MainActivity.mode()
+        @JavascriptInterface fun appVersion(): String = updater.currentVersion().toString()
+        @JavascriptInterface fun checkUpdate() = runOnUiThread { updater.check(manual = true) }
     }
 
     private fun askServer(message: String?) {
