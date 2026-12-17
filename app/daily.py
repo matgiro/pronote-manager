@@ -8,6 +8,15 @@ from typing import Any
 from .summary import JOURS, format_day, next_school_day
 
 
+def stable_key(prefix: str, *parts: Any) -> str:
+    """Clé qui ne change pas d'une connexion à l'autre : les identifiants Pronote (« N »)
+    changent à chaque session, donc on se sert du contenu (date, titre, auteur…)."""
+    import hashlib
+
+    text = "\x1f".join(" ".join(str(p or "").split()) for p in parts)
+    return f"{prefix}:{hashlib.sha1(text.encode('utf-8')).hexdigest()[:16]}"
+
+
 def received_messages(data: dict[str, Any], since: dt.date | None = None) -> list[dict[str, Any]]:
     """Informations Pronote et messages reçus dans la messagerie (pas ceux du parent),
     du plus récent au plus ancien."""
@@ -16,7 +25,7 @@ def received_messages(data: dict[str, Any], since: dt.date | None = None) -> lis
     for info in data.get("informations") or []:
         if info["date"] >= since_iso:
             messages.append({
-                "kind": "info", "id": info["id"], "key": f"i:{info['id']}", "title": info["title"], "author": info["author"],
+                "kind": "info", "id": info["id"], "key": stable_key("i", info["date"], info["title"], info["author"]), "title": info["title"], "author": info["author"],
                 "category": info.get("category") or "Information", "date": info["date"],
                 "unread": not info.get("read", True), "content": info.get("content", ""),
                 "attachments": info.get("attachments") or [], "survey": info.get("survey", False),
@@ -26,7 +35,7 @@ def received_messages(data: dict[str, Any], since: dt.date | None = None) -> lis
             if m["author"] == "Moi" or m["date"] < since_iso:
                 continue
             messages.append({
-                "kind": "discussion", "id": disc["id"], "key": f"d:{disc['id']}:{m['date'][:16]}", "title": disc["subject"], "author": m["author"],
+                "kind": "discussion", "id": disc["id"], "key": stable_key("d", disc["subject"], m["date"][:16], m["author"]), "title": disc["subject"], "author": m["author"],
                 "category": "Messagerie", "date": m["date"], "unread": bool(disc.get("unread")),
                 "content": m.get("content", ""), "attachments": [], "survey": False,
             })
@@ -165,7 +174,11 @@ def pretty_subject(subject: str) -> str:
 def observations(data: dict[str, Any], read_ids: set[str] | None = None) -> list[dict[str, Any]]:
     """Observations, avec « read » vrai si elle est cochée lue dans Pronote ou marquée lue dans l'appli."""
     read_ids = read_ids or set()
-    return [{**o, "read": bool(o.get("read")) or str(o.get("id")) in read_ids} for o in data.get("observations") or []]
+    out = []
+    for o in data.get("observations") or []:
+        key = stable_key("o", o.get("date"), o.get("kind"), o.get("subject"), o.get("text"), o.get("author"))
+        out.append({**o, "key": key, "read": bool(o.get("read")) or key in read_ids})
+    return out
 
 
 def recent_observations(data: dict[str, Any], today: dt.date, days: int = 7,

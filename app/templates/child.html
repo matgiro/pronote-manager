@@ -210,7 +210,7 @@
           {% if o.text %}<div class="x">{{ o.text }}</div>{% endif %}
           {% if o.author %}<div class="who">{{ o.author }}</div>{% endif %}
         </div>
-        <form method="post" action="/observations/{{ c.id }}/{{ o.id | urlencode }}/lue?back={{ ('/enfant/' ~ c.id ~ '#obs') | urlencode }}"><button type="submit" class="btnv light" style="margin:0">✓ Lue</button></form>
+        <form method="post" action="/observations/{{ c.id }}/{{ o.key | urlencode }}/lue?back={{ ('/enfant/' ~ c.id ~ '#obs') | urlencode }}"><button type="submit" class="btnv light" style="margin:0">✓ Lue</button></form>
       </div>
       {% endfor %}
       {% if seen %}<div class="daytitle">Déjà lues</div>{% endif %}

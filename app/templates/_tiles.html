@@ -7,7 +7,7 @@
       <div class="obs-item"><div><b>{{ o.kind or "Observation" }}</b>{% if o.subject %} · {{ o.subject | subj }}{% endif %}
         <span class="who"> · {{ o.date | frdt }}</span>
         {% if o.text %}<div>{{ o.text }}</div>{% endif %}{% if o.author %}<div class="who">{{ o.author }}</div>{% endif %}</div>
-        <form method="post" action="/observations/{{ c.id }}/{{ o.id | urlencode }}/lue?back={{ (back or '/') | urlencode }}" style="margin-left:auto"><button type="submit" class="btnv light" style="margin:0;white-space:nowrap">✓ Lue</button></form></div>
+        <form method="post" action="/observations/{{ c.id }}/{{ o.key | urlencode }}/lue?back={{ (back or '/') | urlencode }}" style="margin-left:auto"><button type="submit" class="btnv light" style="margin:0;white-space:nowrap">✓ Lue</button></form></div>
       {% endfor %}
       {% if not full %}<a class="more" href="/enfant/{{ c.id }}#obs" data-go="obs">Voir le détail →</a>{% endif %}
     </div>

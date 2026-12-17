@@ -302,10 +302,17 @@ def test_daily_dashboard(settings):
         # Observation cochée lue dans Pronote : plus en rouge ni sur l'accueil, mais dans « Déjà lues »
         assert "Exercices non faits" not in home and "Déjà lues" in page and "Exercices non faits" in page
         # Marquée lue dans l'appli : elle quitte l'accueil
-        res = client.post("/observations/college/O1/lue?back=/", follow_redirects=False)
+        from app import daily as daily_mod
+        snap = service.store.snapshot()["children"]["college"]
+        o1 = next(o for o in daily_mod.observations(snap) if o["id"] == "O1")["key"]
+        assert o1.split(":")[1] in home
+        res = client.post(f"/observations/college/{o1}/lue?back=/", follow_redirects=False)
         assert res.status_code == 303 and res.headers["location"] == "/"
         home2 = client.get("/").text
         assert home2.count("tile obs") == 1
+        # Pronote change ses identifiants à chaque connexion : la marque « lue » doit tenir
+        moved = {**snap, "observations": [{**o, "id": "autre-" + o["id"]} for o in snap["observations"]]}
+        assert [o["key"] for o in daily_mod.observations(moved)] == [o["key"] for o in daily_mod.observations(snap)]
         assert client.post("/observations/inconnu/O1/lue").status_code == 404
         assert client.get("/enfant/inconnu").status_code == 404
         pj = settings.data_dir / "pieces-jointes" / "college" / "i1"
@@ -387,14 +394,18 @@ def test_messages_read_and_agenda(settings, monkeypatch):
         page = client.get("/enfant/college").text
         assert "✓ Lu" in page and "Créer un rendez-vous" in page and "réponse attendue avant le" in page
 
+        from app import daily as daily_mod
+        data = service.store.snapshot()["children"]["college"]
+        k = next(m["key"] for m in daily_mod.received_messages(data) if m["title"] == "Conseil de classe")
+        assert "i1" not in k  # clé tirée du contenu, pas de l'identifiant Pronote (qui change à chaque session)
         # ✓ Lu : le message quitte l'accueil, reste en gris dans l'espace de l'enfant
-        res = client.post("/messages/college/lu?key=i:i1&back=/", follow_redirects=False)
+        res = client.post(f"/messages/college/lu?key={k}&back=/", follow_redirects=False)
         assert res.status_code == 303 and res.headers["location"] == "/"
         home = client.get("/").text
         assert home.count("Conseil de classe") == 1 and "déjà lu" in home  # lycée seulement
         page = client.get("/enfant/college").text
         assert "↺ Remettre en non lu" in page
-        client.post("/messages/college/lu?key=i:i1&undo=1")
+        client.post(f"/messages/college/lu?key={k}&undo=1")
         assert "↺ Remettre en non lu" not in client.get("/enfant/college").text
 
         # Famille
@@ -405,7 +416,7 @@ def test_messages_read_and_agenda(settings, monkeypatch):
         assert [m["name"] for m in res.json()["members"]] == ["Anne", "Paul"]
 
         # Formulaire pré-rempli : date de réponse, rappels, invités par défaut
-        form = client.get("/agenda/nouveau?child=college&key=i:i1").text
+        form = client.get(f"/agenda/nouveau?child=college&key={k}").text
         coupon = (today + dt.timedelta(days=5)).isoformat()
         assert f'value="{coupon}"' in form and "Réponse attendue : Conseil de classe" in form
         assert 'value="10080" checked' in form and 'value="1440" checked' in form
@@ -414,7 +425,7 @@ def test_messages_read_and_agenda(settings, monkeypatch):
         # Pas encore relié : lien Google Agenda pré-rempli
         body = {"title": "Lucas – coupon", "date": coupon, "time": "", "duration": "60", "description": "x",
                 "guests": ["anne@example.org", "intrus@example.org"], "reminders": ["10080", "1440"]}
-        res = client.post("/agenda/nouveau?child=college&key=i:i1", data=body).text
+        res = client.post(f"/agenda/nouveau?child=college&key={k}", data=body).text
         assert "calendar.google.com/calendar/render?action=TEMPLATE" in res and "anne%40example.org" in res
         assert "intrus" not in res.split("calendar/render")[1].split('"')[0]
 
@@ -423,7 +434,7 @@ def test_messages_read_and_agenda(settings, monkeypatch):
         client.post("/api/agenda", json={"url": "https://script.google.com/macros/s/abc/exec"})
         sent = []
         monkeypatch.setattr(agenda, "create_event", lambda cfg, ev: sent.append((cfg, ev)) or {"ok": True})
-        res = client.post("/agenda/nouveau?child=college&key=i:i1&back=/enfant/college", data={**body, "time": "18:30"}).text
+        res = client.post(f"/agenda/nouveau?child=college&key={k}&back=/enfant/college", data={**body, "time": "18:30"}).text
         assert "C'est dans ton agenda ✓" in res and "1 semaine avant et 1 jour avant" in res
         cfg, ev = sent[0]
         assert cfg["url"].endswith("/exec") and len(cfg["secret"]) > 10
