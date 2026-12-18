@@ -2,73 +2,259 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pronote — {{ c.name }}</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="dash">
-{% set back = "/enfant/" ~ c.id %}{% set child_id = c.id %}{% include "_top.html" %}
-<main class="one">
-  {% set full = true %}{% include "_cards.html" %}
+{% set back = ("/eleve/" if student else "/enfant/") ~ c.id %}{% set child_id = c.id %}{% include "_top.html" %}
+{% set obs = [] if student else (c.observations or []) %}
+<div class="space">
+  <div class="side">
+    <div class="hero {{ c.color }}">
+      <div class="avatar">{{ c.name[:1] }}</div>
+      <div><h2>{{ c.name }}</h2><small>{{ c.school or "" }}{% if c.class_name %}{{ " · " if c.school }}{{ c.class_name }}{% endif %}</small></div>
+    </div>
+    {% if c.error %}<div class="error" style="margin-top:.6rem">Dernière récupération en erreur : {{ c.error.message }}</div>{% endif %}
+    {% if c.missing %}
+      {% if not c.error %}<p class="pending">Récupération en cours…</p>{% endif %}
+    {% else %}
+    {% set nmsg = c.messages[c.defaults.messages].list | rejectattr("read") | list | length %}
+    {% if student %}
+    <div class="stats two">
+      <a class="stat s-tt" href="#tt" data-go="tt"><b>{{ c.horaires.demain.start or "—" }}</b><span>{{ c.horaires.demain.label.split(" ")[0] }}</span></a>
+      <a class="stat s-hw" href="#hw" data-go="hw"><b>{{ c.homework_todo }}</b><span>devoir{{ "s" if c.homework_todo > 1 }} à faire</span></a>
+    </div>
+    {% if c.tests %}<div class="tile test" style="margin-top:.8rem"><h3>📝 Interros</h3><ul class="list">
+      {% for t in c.tests %}<li><span>{{ t.subject }}</span><span class="chip {{ 'red' if t.soon }}">{{ t.when }}</span></li>{% endfor %}
+    </ul></div>{% endif %}
+    {% else %}
+    <div class="stats">
+      <a class="stat s-msg" href="#msg" data-go="msg"><b>{{ nmsg }}</b><span>à lire {{ "d'hier" if c.defaults.messages == "veille" else "auj." }}</span></a>
+      <a class="stat s-hw" href="#hw" data-go="hw"><b>{{ c.homework_todo }}</b><span>devoir{{ "s" if c.homework_todo > 1 }}</span></a>
+      <a class="stat s-gr" href="#gr" data-go="gr"><b>{{ c.average or "—" }}</b><span>moyenne récente</span></a>
+      <a class="stat s-tt" href="#tt" data-go="tt"><b>{{ c.horaires.demain.start or "—" }}</b><span>{{ c.horaires.demain.label.split(" ")[0] }}</span></a>
+    </div>
+    {% set full = false %}
+    <section class="kid {{ c.color }} side-tiles">{% include "_tiles.html" %}</section>
+    {% endif %}
+    {% endif %}
+  </div>
 
   {% if not c.missing %}
-  <section class="card" id="messages">
-    <h2>Détail des messages</h2>
-    {% if not c.informations_ok %}<p class="error">Les informations de l'établissement n'ont pas pu être lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
-    {% for k, title in [("jour", "Aujourd'hui"), ("veille", "Hier")] %}
-    <h3>{{ title }}</h3>
-    {% set items = c.messages[k].list %}
-    {% if items %}
-      {% set open_all = items | length <= 3 %}
-      {% for m in items %}{% include "_message.html" %}{% endfor %}
-    {% else %}<p class="empty">Rien reçu.</p>{% endif %}
-    {% endfor %}
+  <div class="content">
+    {% if student %}
+    <nav class="sections three">
+      <button type="button" data-s="tt"><big>🗓</big>Planning</button>
+      <button type="button" data-s="hw"><big>📝</big>Devoirs</button>
+      <button type="button" data-s="co"><big>📚</big>Cours</button>
+    </nav>
+    {% else %}
+    <nav class="sections {{ 'six' if obs }}">
+      <button type="button" data-s="msg"><big>✉</big>Messages</button>
+      <button type="button" data-s="hw"><big>📝</big>Devoirs</button>
+      <button type="button" data-s="gr"><big>⭐</big>Notes</button>
+      <button type="button" data-s="tt"><big>🗓</big>Horaires</button>
+      <button type="button" data-s="co"><big>📚</big>Cours</button>
+      {% if obs %}<button type="button" data-s="obs"><big>{{ "❗" if obs | rejectattr("read") | list else "✓" }}</big>Observ.</button>{% endif %}
+    </nav>
+    {% endif %}
 
-    <h3>Jours précédents</h3>
-    {% if c.older_messages %}
-      {% set open_all = false %}
-      {% for m in c.older_messages %}{% include "_message.html" %}{% endfor %}
-    {% else %}<p class="empty">Rien d'autre ces derniers jours.</p>{% endif %}
-  </section>
-
-  <section class="card">
-    <h2>Devoirs</h2>
-    {% if c.homework %}
-    <ul class="list">
-      {% for h in c.homework %}
-      <li class="{{ 'done' if h.done }}"><div class="row-b"><span class="subj">{{ h.subject }}</span><span class="date">pour le {{ h.date[8:10] }}/{{ h.date[5:7] }}</span></div>
-        <div>{{ h.description }}</div></li>
+    {% if not student %}
+    {# ---------- Messages ---------- #}
+    <div class="panel" id="p-msg"><div class="box">
+      {% if not c.informations_ok %}<p class="error">Les informations de l'établissement n'ont pas pu être lues : {{ c.informations_error or "erreur inconnue" }}</p>{% endif %}
+      {% for k, title in [("jour", "Aujourd'hui"), ("veille", "Hier")] %}
+      <div class="daytitle">{{ title }}</div>
+      {% set items = c.messages[k].list %}{% set d = c.messages[k].summary %}
+      {% if items and d.text %}<div class="summary" style="background:var(--msg-soft);border-radius:12px;padding:.6rem .8rem;margin-bottom:.4rem">{{ d.text | md }}</div>{% endif %}
+      {% if items %}
+        {% set open_all = items | length <= 3 %}
+        {% for m in items %}{% include "_message.html" %}{% endfor %}
+      {% else %}<p class="empty">Rien reçu.</p>{% endif %}
       {% endfor %}
-    </ul>
-    {% else %}<p class="empty">Aucun devoir dans les prochains jours.</p>{% endif %}
+      <div class="daytitle">Jours précédents</div>
+      {% if c.older_messages %}
+        {% set open_all = false %}
+        {% for m in c.older_messages %}{% include "_message.html" %}{% endfor %}
+      {% else %}<p class="empty">Rien d'autre ces derniers jours.</p>{% endif %}
+    </div></div>
 
-    <h3>Notes récentes</h3>
-    {% if c.grades %}
-    <ul class="list">
-      {% for g in c.grades %}{% set v = g.value_20 %}
-      <li class="row-b">
-        <span><span class="subj">{{ g.subject }}</span> <span class="date">{{ g.date[8:10] }}/{{ g.date[5:7] }}</span>
-          {% if g.comment %}<br><span class="date">{{ g.comment }}</span>{% endif %}</span>
-        <span><span class="grade {{ 'g-good' if v is not none and v >= 14 else 'g-mid' if v is not none and v >= 10 else 'g-low' if v is not none else '' }}">{{ g.grade }}/{{ g.out_of }}</span>
-          {% if g.class_average %}<br><span class="date">classe {{ g.class_average }}</span>{% endif %}</span>
-      </li>
+    {% endif %}
+    {# ---------- Devoirs ---------- #}
+    <div class="panel" id="p-hw"><div class="box">
+      {% for g in c.homework_groups %}
+      <div class="daytitle {{ 'soon' if g.soon }}">{{ g.label }}</div>
+      {% for h in g["items"] %}
+      <div class="item {{ 'done' if h.done }}">
+        <div class="check"></div>
+        <div class="grow">
+          <span class="tagc" style="background:{{ h.color }}">{{ h.subject_name }}</span>{% if h.test %}<span class="tag">Interro</span>{% endif %}
+          <div class="x">{{ h.description }}</div>
+        </div>
+      </div>
       {% endfor %}
-    </ul>
-    {% else %}<p class="empty">Pas de nouvelle note.</p>{% endif %}
+      {% else %}<p class="empty">Aucun devoir dans les prochains jours.</p>{% endfor %}
+    </div></div>
 
-    <h3>Emploi du temps</h3>
-    {% for d in days %}
-      {% set lessons = c.lessons | selectattr("day", "equalto", d.iso) | list %}
-      <details class="disc" {{ "open" if loop.index == 2 }}>
-        <summary><span>{{ d.label }}</span><span class="date">{{ lessons | rejectattr("canceled") | list | length }} cours</span></summary>
-        {% if lessons %}<ul class="list">
-          {% for l in lessons %}<li class="row-b {{ 'canceled' if l.canceled }}"><span>{{ l.start[11:16] }}–{{ l.end[11:16] }} <span class="subj">{{ l.subject }}</span>{% if l.status %} · {{ l.status }}{% endif %}</span><span class="date">{{ l.room or "" }}</span></li>{% endfor %}
-        </ul>{% else %}<p class="empty">Pas de cours.</p>{% endif %}
-      </details>
-    {% endfor %}
-  </section>
+    {% if not student %}
+    {# ---------- Notes ---------- #}
+    <div class="panel" id="p-gr"><div class="box">
+      {% for g in c.grade_rows %}
+      <div class="item">
+        <div class="sbar" style="background:{{ g.color }}"></div>
+        <div class="grow">
+          <b>{{ g.subject_name }}</b> <span class="who">· {{ g.date[8:10] }}/{{ g.date[5:7] }}</span>
+          {% if g.comment %}<div class="who">{{ g.comment }}</div>{% endif %}
+          {% if g.pct is not none %}<div class="meter"><i class="{{ g.level }}" style="width:{{ g.pct }}%"></i>{% if g.avg_pct is not none %}<em style="left:{{ g.avg_pct }}%" title="moyenne de la classe"></em>{% endif %}</div>{% endif %}
+        </div>
+        <div class="gval {{ g.level }}">{{ g.grade }}<small>/{{ g.out_of }}</small>{% if g.class_average %}<div class="who" style="font-size:.75rem;font-weight:600">classe {{ g.class_average }}</div>{% endif %}</div>
+      </div>
+      {% else %}<p class="empty">Pas de nouvelle note.</p>{% endfor %}
+    </div></div>
+
+    {% endif %}
+    {# ---------- Horaires ---------- #}
+    <div class="panel" id="p-tt"><div class="box">
+      {% set first = c.defaults.horaires %}
+      <div class="days">
+        {% for d in c.timetable %}<button type="button" data-day="{{ d.iso }}" class="{{ 'on' if (first == 'demain' and loop.index == 2) or (first != 'demain' and loop.first) }}">{{ d.short }}</button>{% endfor %}
+      </div>
+      {% for d in c.timetable %}
+      <div class="tday" data-day="{{ d.iso }}" {{ "hidden" if not ((first == 'demain' and loop.index == 2) or (first != 'demain' and loop.first)) }}>
+        <div class="daytitle">{{ d.label | capitalize }}</div>
+        {% for l in d.lessons %}
+        <div class="lesson {{ 'cancel' if l.canceled }}">
+          <div class="h">{{ l.start_h }}</div>
+          <div class="c" style="background:{{ l.tint }}"><b>{{ l.subject_name }}{% if l.test %}<span class="tag">Interro</span>{% endif %}</b>
+            <span>{{ l.start_h }} → {{ l.end_h }}{% if l.room %} · {{ l.room }}{% endif %}{% if l.status %} · {{ l.status }}{% endif %}</span></div>
+        </div>
+        {% else %}<p class="empty">Pas de cours.</p>{% endfor %}
+      </div>
+      {% endfor %}
+    </div></div>
+
+    {# ---------- Cours ---------- #}
+    <div class="panel" id="p-co"><div class="box">
+      <div class="subtabs"><button type="button" data-sub="todo" class="on">✅ Travail à faire</button><button type="button" data-sub="lib">📂 Cours par matière</button></div>
+      <div class="sub" data-sub="todo">
+        {% for t in c.prep %}
+        <div class="prep">
+          <h4><span>📝 Interro de {{ t.subject_name }}</span><span class="chip {{ 'red' if t.soon }}">{{ t.when }}</span></h4>
+          {% if t.description %}<div class="who" style="margin-top:.3rem">{{ t.description }}</div>{% endif %}
+          {% if t.courses is none %}
+            <p class="empty">Les révisions ne sont pas activées pour {{ c.name.split(" ")[0] }}.</p>
+          {% else %}
+          <ul class="steps">
+            <li><span class="{{ 'ok' if t.courses else 'no' }}">{{ "✓" if t.courses else "○" }}</span> {{ t.courses }} cours retrouvé{{ "s" if t.courses > 1 }} dans cette matière</li>
+            <li><span class="{{ 'ok' if t.fiche else 'no' }}">{{ "✓" if t.fiche else "○" }}</span> {{ "Fiche de révision prête" if t.fiche else "Fiche préparée automatiquement quelques jours avant" }}</li>
+            <li><span class="{{ 'ok' if t.training else 'no' }}">{{ "✓" if t.training else "○" }}</span> {{ "Exercices d'entraînement prêts (4 niveaux)" if t.training else "Exercices préparés automatiquement quelques jours avant" }}</li>
+            {% if t.training %}{% for e in t.training.values() if e.tries %}<li><span class="ok">★</span> {{ e.title }} : meilleure note {{ e.best | note }}/{{ e.max }}</li>{% endfor %}{% endif %}
+          </ul>
+          {% if t.photos %}<div class="photos">{% for f in t.photos %}<a href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener"><img src="/revision/{{ c.id }}/pdf/{{ f.key }}" alt="{{ f.name }}" loading="lazy"></a>{% endfor %}</div>{% endif %}
+          <form class="snap" method="post" enctype="multipart/form-data" action="/revision/{{ c.id }}/photo?key={{ t.key | urlencode }}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}">
+            <label class="btnv light">📷 Ajouter une photo du cours
+              <input type="file" name="photos" accept="image/*" capture="environment" multiple hidden onchange="this.form.submit(); this.closest('label').textContent = 'Envoi en cours…'">
+            </label>
+          </form>
+          {% if t.training_error and not t.training %}<p class="error">Exercices non générés : {{ t.training_error }}</p>{% endif %}
+          {% if t.fiche_error %}<p class="error">Fiche non générée : {{ t.fiche_error }}</p>{% endif %}
+          {% if t.fiche %}<a class="btnv" href="/revision/{{ c.id }}/fiche?key={{ t.key | urlencode }}">📖 Lire la fiche</a>{% endif %}
+          {% if t.summaries %}<details class="course"><summary><span class="btnv light">🗂 Résumés des cours ({{ t.summaries }})</span></summary>
+            {% for f in t.files if f.summary %}<div class="who">{{ f.date | frdt }} · {{ f.name }}</div><div class="md">{{ f.summary | markdown }}</div>{% endfor %}
+          </details>{% endif %}
+          {% if t.training %}<a class="btnv" href="/revision/{{ c.id }}/entrainement?key={{ t.key | urlencode }}">🎯 S'entraîner</a>{% endif %}
+          <form method="post" action="/revision/{{ c.id }}/questions?key={{ t.key | urlencode }}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}" style="display:inline">
+            <button type="submit" class="btnv light">{{ "↻ Refaire la fiche et les exercices" if t.training or t.fiche else "⚡ Préparer maintenant" }}</button>
+          </form>
+          {% endif %}
+        </div>
+        {% else %}<p class="empty" style="margin-top:.7rem">Aucune interro à préparer pour l'instant.</p>{% endfor %}
+      </div>
+      <div class="sub" data-sub="lib" hidden>
+        {% if c.courses is none %}<p class="empty" style="margin-top:.7rem">Les cours PDF ne sont récupérés que pour les enfants dont les révisions sont activées.</p>
+        {% else %}
+          {% for s in c.courses %}
+          <details class="course">
+            <summary><span><span class="tagc" style="background:{{ s.color }}">{{ s.subject_name }}</span></span><span class="who">{{ s.files | length }} cours</span></summary>
+            {% for f in s.files %}
+            <details class="course" style="margin-left:.6rem">
+              <summary><span>{{ f.date | frdt }} · {{ f.name }}</span></summary>
+              {% if f.kind == "texte" %}<details><summary class="pj" style="display:inline-block">📝 Cours écrit par le prof</summary><div class="x" style="white-space:pre-wrap">{{ f.text }}</div></details>
+              {% elif f.kind in ("image", "photo") %}<a href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener"><img class="cimg" src="/revision/{{ c.id }}/pdf/{{ f.key }}" alt="{{ f.name }}" loading="lazy"></a>
+              {% else %}<a class="pj" href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener">📄 Ouvrir le PDF</a>{% endif %}
+              {% if f.summary %}<div class="md">{{ f.summary | markdown }}</div>
+              {% elif f.error %}<p class="error">Résumé impossible : {{ f.error }}</p>
+              {% else %}<p class="empty">Résumé à venir.</p>{% endif %}
+            </details>
+            {% endfor %}
+          </details>
+          {% else %}<p class="empty" style="margin-top:.7rem">Aucun cours PDF récupéré pour l'instant.</p>{% endfor %}
+          <form method="post" action="/revision/{{ c.id }}/process"><button type="submit" class="btnv light">Résumer les nouveaux cours</button></form>
+        {% endif %}
+      </div>
+    </div></div>
+
+    {# ---------- Observations ---------- #}
+    {% if obs %}
+    <div class="panel" id="p-obs"><div class="box">
+      {% set unread = obs | rejectattr("read") | list %}{% set seen = obs | selectattr("read") | list %}
+      {% if unread %}<div class="daytitle" style="color:var(--test)">À lire</div>{% endif %}
+      {% for o in unread %}
+      <div class="item">
+        <span class="bang">!</span>
+        <div class="grow">
+          <b style="color:var(--test)">{{ o.kind or "Observation" }}</b>{% if o.subject %} · {{ o.subject | subj }}{% endif %} <span class="who">· {{ o.date | frdt }}</span>
+          {% if o.text %}<div class="x">{{ o.text }}</div>{% endif %}
+          {% if o.author %}<div class="who">{{ o.author }}</div>{% endif %}
+        </div>
+        <form method="post" action="/observations/{{ c.id }}/{{ o.key | urlencode }}/lue?back={{ ('/enfant/' ~ c.id ~ '#obs') | urlencode }}"><button type="submit" class="btnv light" style="margin:0">✓ Lue</button></form>
+      </div>
+      {% endfor %}
+      {% if seen %}<div class="daytitle">Déjà lues</div>{% endif %}
+      {% for o in seen %}
+      <div class="item" style="opacity:.6">
+        <span class="bang" style="background:#94a3b8">✓</span>
+        <div class="grow">
+          <b>{{ o.kind or "Observation" }}</b>{% if o.subject %} · {{ o.subject | subj }}{% endif %} <span class="who">· {{ o.date | frdt }}</span>
+          {% if o.text %}<div class="x">{{ o.text }}</div>{% endif %}
+          {% if o.author %}<div class="who">{{ o.author }}</div>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div></div>
+    {% endif %}
+  </div>
   {% endif %}
-</main>
+</div>
+{% if student %}<p class="switch-profile"><a href="/profil">Ce n'est pas toi ? Changer de profil</a></p>{% endif %}
 {% include "_poll.html" %}
+<script>
+(function () {
+  const buttons = document.querySelectorAll(".sections button");
+  function show(s) {
+    if (!document.getElementById("p-" + s)) s = "{{ 'tt' if student else ('obs' if obs and c.observations_recent else 'hw') }}";
+    buttons.forEach((b) => b.classList.toggle("on", b.dataset.s === s));
+    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("on", p.id === "p-" + s));
+  }
+  buttons.forEach((b) => b.addEventListener("click", () => { show(b.dataset.s); history.replaceState(null, "", "#" + b.dataset.s); }));
+  document.querySelectorAll("[data-go]").forEach((a) => a.addEventListener("click", (e) => {
+    e.preventDefault(); show(a.dataset.go); history.replaceState(null, "", "#" + a.dataset.go);
+    document.querySelector(".sections").scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
+  const fromHash = () => { const h = location.hash.slice(1); show({ messages: "msg" }[h] || h); };
+  fromHash(); window.addEventListener("hashchange", fromHash);
+  document.querySelectorAll(".days button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll(".days button").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll(".tday").forEach((d) => { d.hidden = d.dataset.day !== b.dataset.day; });
+  }));
+  document.querySelectorAll(".subtabs button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll(".subtabs button").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll(".sub").forEach((d) => { d.hidden = d.dataset.sub !== b.dataset.sub; });
+  }));
+})();
+</script>
 </body>
 </html>

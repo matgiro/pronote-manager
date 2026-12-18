@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pronote — qui es-tu ?</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="dash">
+<div class="who-wrap">
+  <img src="/static/icon-192.png" alt="" width="72" height="72" style="border-radius:18px">
+  <h1>Qui utilise l'appli ?</h1>
+  <p class="help">Ce choix est gardé sur cet appareil. Tu pourras le changer plus tard.</p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/profil?next={{ next | urlencode }}">
+    <div class="who-grid">
+      <button class="who-card parent" name="who" value="parent"><span class="av">👪</span>Parent<small>tout voir</small></button>
+      {% for c in children %}
+      <button class="who-card {{ c.color }}" name="who" value="{{ c.id }}"><span class="av">{{ c.name[:1] }}</span>{{ c.name }}<small>planning, devoirs, cours</small></button>
+      {% endfor %}
+    </div>
+    {% if need_code %}
+    <div class="card who-code">
+      <label for="code">Code parent (pour passer en profil parent)</label>
+      <input id="code" name="code" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
+    </div>
+    {% endif %}
+  </form>
+</div>
+</body>
+</html>

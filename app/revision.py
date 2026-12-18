@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import ai
+from .activity import TRACKER
 from .config import Child, Settings
 
 log = logging.getLogger(__name__)
@@ -126,9 +127,14 @@ class CourseLibrary:
         self.index_path = self.root / "index.json"
         self._lock = threading.Lock()
         self.data = _read_json(self.index_path, {"files": {}, "weeks_done": []})
-        if self.data.get("version", 1) < 2:
-            # v2 : toutes les pièces jointes, depuis la rentrée -> on reparcourt tout
-            self.data.update({"weeks_done": [], "version": 2})
+        if self.data.get("version", 1) < 4:
+            # v2 : toutes les pièces jointes ; v3 : cours écrits dans le cahier de textes ;
+            # v4 : images -> on reparcourt tout depuis la rentrée (les PDF déjà vus sont sautés,
+            # les pièces jointes « pas un PDF » sont réexaminées car ce sont souvent des images)
+            seen = self.data.get("seen", {})
+            for k in [k for k, v in seen.items() if v.get("status") == "pas un PDF"]:
+                del seen[k]
+            self.data.update({"weeks_done": [], "version": 4})
 
     def save(self) -> None:
         with self._lock:
@@ -144,20 +150,45 @@ class CourseLibrary:
         return self.root / entry["path"]
 
     def add(self, *, subject: str, date: dt.date, name: str, content: bytes,
-            context: str = "", source: str = "cours") -> bool:
+            context: str = "", source: str = "cours", kind: str = "pdf", ext: str = ".pdf",
+            extra: dict | None = None) -> bool:
         key = hashlib.sha1(content).hexdigest()[:16]
         if key in self.data["files"]:
             return False
         safe = re.sub(r"[^\w.\-]+", "_", name, flags=re.UNICODE).strip("_") or "cours"
-        if not safe.lower().endswith(".pdf"):
-            safe += ".pdf"
+        if not safe.lower().endswith(ext):
+            safe += ext
         rel = f"{_slug(subject)}/{date.isoformat()}_{safe}"
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
         self.data["files"][key] = {
             "key": key, "subject": subject, "date": date.isoformat(), "name": name,
-            "path": rel, "context": context, "source": source, "added_at": _now(),
+            "path": rel, "context": context, "source": source, "kind": kind, "added_at": _now(),
+            "summary": None, "summarized_at": None, "error": None, **(extra or {}),
+        }
+        return True
+
+    def photos_for(self, test_key: str) -> list[dict]:
+        """Photos de cours prises au téléphone pour une interro."""
+        return sorted((f for f in self.data["files"].values() if f.get("test_key") == test_key),
+                      key=lambda f: f["added_at"])
+
+    def add_text(self, *, subject: str, date: dt.date, title: str, text: str, context: str = "") -> bool:
+        """Cours écrit directement dans le cahier de textes (pas de PDF)."""
+        content = text.strip().encode("utf-8")
+        key = "t" + hashlib.sha1(content).hexdigest()[:15]
+        if key in self.data["files"]:
+            return False
+        name = title.strip() or "Cours"
+        safe = re.sub(r"[^\w.\-]+", "_", name, flags=re.UNICODE).strip("_")[:60] or "cours"
+        rel = f"{_slug(subject)}/{date.isoformat()}_{safe}_{key[1:7]}.md"
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        self.data["files"][key] = {
+            "key": key, "subject": subject, "date": date.isoformat(), "name": name,
+            "path": rel, "context": context, "source": "texte", "kind": "texte", "added_at": _now(),
             "summary": None, "summarized_at": None, "error": None,
         }
         return True
@@ -207,6 +238,55 @@ def _titles(item: dict) -> str:
         if isinstance(content, dict) and content.get("L"):
             titles.append(str(content["L"]))
     return " — ".join(titles)
+
+
+MIN_COURSE_TEXT = 80  # en dessous, c'est un titre ou « voir cahier », pas un cours
+
+
+def _written_contents(item: dict) -> list[tuple[str, str]]:
+    """Cours rédigés par le prof dans le cahier de textes : (titre, texte)."""
+    from .fetcher import html_to_text
+
+    out = []
+    for content in (item.get("listeContenus") or {}).get("V") or []:
+        if not isinstance(content, dict):
+            continue
+        raw = content.get("descriptif")
+        raw = raw.get("V") if isinstance(raw, dict) else raw
+        text = html_to_text(str(raw or "")).strip()
+        if len(text) >= MIN_COURSE_TEXT:
+            out.append((str(content.get("L") or "").strip(), text))
+    return out
+
+
+IMAGE_TYPES = {b"\xff\xd8\xff": ".jpg", b"\x89PNG": ".png", b"GIF8": ".gif"}
+
+
+def image_ext(data: bytes) -> str | None:
+    """Extension d'une image reconnue à son contenu (JPEG, PNG, GIF, WebP), sinon None."""
+    for magic, ext in IMAGE_TYPES.items():
+        if data.startswith(magic):
+            return ext
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def _shrink(content: bytes, ext: str, max_side: int = 2000) -> tuple[bytes, str]:
+    """Photo de téléphone (souvent 4000 px, plusieurs Mo) -> JPEG de 2000 px au plus, bien orienté."""
+    try:
+        from PIL import Image, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(content)))
+        if max(img.size) <= max_side and len(content) < 1_500_000:
+            return content, ext
+        img.thumbnail((max_side, max_side))
+        out = io.BytesIO()
+        img.convert("RGB").save(out, "JPEG", quality=85)
+        return out.getvalue(), ".jpg"
+    except Exception as exc:
+        log.warning("Photo non réduite : %s", exc)
+        return content, ext
 
 
 def _parse_date(value: Any) -> dt.date | None:
@@ -270,7 +350,7 @@ def harvest_courses(client: Any, library: CourseLibrary, today: dt.date, days: i
         nonlocal added
         name = str(getattr(att, "name", "") or "")
         att_id = f"{getattr(att, 'id', '')}|{name}"
-        if seen.get(att_id, {}).get("status") in ("pdf", "pas un PDF", "lien"):
+        if seen.get(att_id, {}).get("status") in ("pdf", "image", "pas un PDF", "lien"):
             return
         record = {"name": name, "subject": subject, "date": date.isoformat(), "source": source}
         if not _looks_pdf(att):
@@ -281,6 +361,12 @@ def harvest_courses(client: Any, library: CourseLibrary, today: dt.date, days: i
         except Exception as exc:
             log.warning("Pièce jointe %s non téléchargée : %s", name, exc)
             seen[att_id] = {**record, "status": f"erreur : {exc}"[:200]}
+            return
+        ext = image_ext(data or b"")
+        if data and ext:
+            seen[att_id] = {**record, "status": "image"}
+            added += library.add(subject=subject, date=date, name=name, content=data,
+                                 context=context, source=source, kind="image", ext=ext)
             return
         if not data or data[:4] != b"%PDF":
             seen[att_id] = {**record, "status": "pas un PDF"}
@@ -307,6 +393,9 @@ def harvest_courses(client: Any, library: CourseLibrary, today: dt.date, days: i
             subject = ((item.get("Matiere") or {}).get("V") or {}).get("L") or "Divers"
             date = _parse_date(item.get("Date")) or monday
             context = _titles(item)
+            for title, text in _written_contents(item):
+                added += library.add_text(subject=subject, date=date, title=title or f"Cours du {_fr_date(date.isoformat())}",
+                                          text=text, context=context)
             for raw in _walk_attachments(item):
                 try:
                     att = make_attachment(client, raw)
@@ -346,7 +435,7 @@ def pdf_text(path: Path) -> str:
 # --------------------------------------------------------------------------
 
 SUMMARY_PROMPT = """Tu aides {name}, élève de {level}, à réviser.
-Voici un cours de {subject} du {date} (fichier « {file} »).{context}
+Voici un cours de {subject} du {date} ({file}).{context}
 
 Fais une fiche de révision en français, en Markdown, d'une page au plus :
 - **L'essentiel** en 2 ou 3 phrases ;
@@ -372,6 +461,63 @@ Prépare une interro blanche en français, en Markdown :
 Appuie-toi uniquement sur les cours fournis. Réponds uniquement avec l'interro blanche."""
 
 
+FICHE_PROMPT = """Tu prépares {name}, élève de {level}, à une interrogation de {subject} le {date}.
+Ce que dit Pronote sur cette interro : {description}
+
+Voici le contenu des derniers cours de {subject} (photos ajoutées par le parent d'abord, puis du plus récent au plus ancien) :
+
+{courses}
+
+Fais LA fiche de révision de cette interro, comme une belle fiche colorée qu'un parent imprime pour un élève de {level} :
+des phrases courtes, les mots importants en **gras**, rien d'inventé (seulement ce qui est dans les cours).
+Réponds UNIQUEMENT avec un objet JSON, sans texte autour, de cette forme :
+{{
+  "matiere": "Histoire",
+  "chapitre": "Chapitre 2 (ou vide si inconnu)",
+  "titre": "Le monde de l'Islam",
+  "problematique": "La grande question du chapitre, en une phrase.",
+  "frise": [{{"date": "622", "texte": "L'Hégire : exil à Médine"}}],
+  "parties": [
+    {{"titre": "La naissance de l'Islam",
+      "points": ["Au VIIe siècle, l'**Arabie** est peuplée de tribus **nomades**."],
+      "encadre": {{"titre": "Mohammed a 3 pouvoirs", "items": ["Politique", "Militaire", "Religieux"],
+                   "note": "Les califes auront les mêmes."}}}}
+  ],
+  "definitions": [{{"mot": "Calife", "definition": "« **Successeur** » de Mohammed, chef religieux, politique et militaire."}}],
+  "mots_utiles": [{{"mot": "Souk", "definition": "marché."}}],
+  "methode": ["Ce qu'il faut savoir refaire (calcul, schéma, carte…)"],
+  "defi": "Un petit défi pour s'entraîner seul (réciter, refaire, cacher les définitions…)."
+}}
+Règles : "frise" seulement s'il y a des dates (sinon []), 8 dates au plus, dans l'ordre ;
+2 à 4 "parties" de 3 à 5 points ; "encadre" facultatif (un schéma simple, les éléments clés, une formule) ;
+"definitions" = les mots à savoir par cœur (jusqu'à 10) ; "mots_utiles" facultatif ; "methode" pour les matières
+où il faut savoir faire (maths, sciences, langues…), sinon [] ; tout en français."""
+
+FICHE_COLORS = ["#0F766E", "#C2410C", "#1D4ED8", "#BE185D", "#15803D", "#6D28D9", "#1E3A8A", "#115E59"]
+FICHE_SOFT = ["#E6F6F3", "#FFF1E6", "#E8EFFD", "#FCE9F2", "#E8F6EC", "#F0EAFB", "#E8EDF8", "#E3F2F0"]
+
+
+def parse_fiche(text: str) -> dict:
+    """Réponse de Claude -> fiche (dict), même entourée de ```json ou de texte."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("La réponse ne contient pas de fiche")
+    data = json.loads(text[start:end + 1])
+    if not isinstance(data, dict) or not data.get("titre"):
+        raise ValueError("Fiche incomplète (pas de titre)")
+    lists = ("frise", "parties", "definitions", "mots_utiles", "methode")
+    for key in lists:
+        if not isinstance(data.get(key), list):
+            data[key] = []
+    for part in data["parties"]:
+        if not isinstance(part.get("points"), list):
+            part["points"] = []
+        if not isinstance(part.get("encadre"), dict) or not part["encadre"].get("items"):
+            part["encadre"] = None
+    data["frise"] = [d for d in data["frise"] if isinstance(d, dict) and d.get("date")][:8]
+    return data
+
+
 class RevisionService:
     """Traitement IA et notifications pour un enfant."""
 
@@ -393,6 +539,140 @@ class RevisionService:
     def _save_tests(self, state: dict) -> None:
         _write_json(self.tests_path, state)
 
+    def fiche(self, key: str) -> dict | None:
+        path = self.questions_dir / f"{_slug(key)}.fiche.json"
+        return _read_json(path, None) if path.exists() else None
+
+    def _course_material(self, test: dict) -> tuple[list[dict], str]:
+        """Cours servant à préparer une interro : photos du parent d'abord, puis la matière."""
+        photos = [f for f in self.library.photos_for(test["key"]) if f["summary"]]
+        keys = {f["key"] for f in photos}
+        courses = photos + [f for f in self.library.for_subject(test["subject"])
+                            if f["summary"] and f["key"] not in keys][:8]
+        parts = []
+        for f in courses:
+            head = (f"### Photo du cours — {f['name']}" if f.get("kind") == "photo"
+                    else f"### Cours du {_fr_date(f['date'])} — {f['name']}")
+            body = f["summary"]
+            if f.get("kind") == "texte":
+                try:
+                    body = self.library.path_of(f).read_text(encoding="utf-8")[:8000] + "\n\n" + body
+                except OSError:
+                    pass
+            parts.append(f"{head}\n{body}")
+        return courses, "\n\n".join(parts)
+
+    def generate_fiche(self, test: dict) -> dict:
+        """Fiche de préparation de l'interro, sur le modèle de la fiche d'histoire de Matthieu."""
+        courses, text = self._course_material(test)
+        prompt = FICHE_PROMPT.format(
+            name=self.child.display_name, level=self.settings.revision_level, subject=test["subject"],
+            date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
+            courses=text or "(Aucun cours récupéré : fais une fiche à partir de la description de "
+                                         "l'interro et du programme habituel de ce niveau, et dis-le dans la problématique.)",
+        )
+        fiche = parse_fiche(self.ask(prompt, data_dir=self.settings.data_dir))
+        fiche.update({"courses_used": len(courses), "made_at": _now()})
+        self.questions_dir.mkdir(parents=True, exist_ok=True)
+        _write_json(self.questions_dir / f"{_slug(test['key'])}.fiche.json", fiche)
+        state = self.tests_state()
+        state.setdefault(test["key"], {}).update({"fiche_at": _now(), "fiche_error": None})
+        self._save_tests(state)
+        return fiche
+
+    # ---- mode S'entraîner
+    def _training_path(self, key: str) -> Path:
+        return self.questions_dir / f"{_slug(key)}.entrainement.json"
+
+    def training(self, key: str) -> dict | None:
+        path = self._training_path(key)
+        return _read_json(path, None) if path.exists() else None
+
+    def generate_training(self, test: dict) -> dict:
+        from . import training
+
+        courses, text = self._course_material(test)
+        prompt = training.PROMPT.format(
+            name=self.child.display_name, level=self.settings.revision_level, subject=test["subject"],
+            date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
+            courses=text or "(Aucun cours récupéré : appuie-toi sur la description de l'interro et le programme habituel.)",
+        )
+        data = training.parse(self.ask(prompt, data_dir=self.settings.data_dir))
+        data.update({"made_at": _now(), "courses_used": len(courses), "subject": test["subject"], "date": test["date"]})
+        self.questions_dir.mkdir(parents=True, exist_ok=True)
+        _write_json(self._training_path(test["key"]), {**data, "attempts": []})
+        state = self.tests_state()
+        state.setdefault(test["key"], {}).update({"training_at": _now(), "training_error": None})
+        self._save_tests(state)
+        return data
+
+    def save_attempt(self, key: str, result: dict, answers: list[str]) -> None:
+        data = self.training(key)
+        if data is None:
+            return
+        data.setdefault("attempts", []).append({**result, "answers": answers, "at": _now()})
+        data["attempts"] = data["attempts"][-50:]
+        _write_json(self._training_path(key), data)
+
+    def clear_attempts(self, key: str) -> int:
+        """Efface les résultats d'entraînement d'une interro (ex. essais faits par un parent)."""
+        data = self.training(key)
+        if data is None:
+            return 0
+        n = len(data.get("attempts", []))
+        data["attempts"] = []
+        _write_json(self._training_path(key), data)
+        return n
+
+    def grade(self, key: str, ex: str, answers: list[str]) -> dict:
+        from . import training
+
+        data = self.training(key)
+        if data is None or ex not in training.BY_ID:
+            raise KeyError(ex)
+        if ex == "redaction":
+            ask = lambda prompt: self.ask(prompt, data_dir=self.settings.data_dir)
+            result = training.grade_redaction(data, answers, ask, self.child.display_name,
+                                              self.settings.revision_level, data.get("subject", ""))
+        else:
+            result = training.grade_auto(data, ex, answers)
+        self.save_attempt(key, result, answers)
+        return result
+
+    def _notify_ready(self, test: dict) -> None:
+        state = self.tests_state().get(test["key"], {})
+        ready = [label for label, k in (("fiche", "fiche_at"), ("exercices", "training_at")) if state.get(k)]
+        if not ready:
+            return
+        try:
+            self.notify(f"{self.child.display_name} : {' et '.join(ready)} de {test['subject']} prêts",
+                        f"Interro du {_fr_date(test['date'])}." + self._link())
+        except Exception:
+            log.exception("Notification de préparation impossible")
+
+    def prepare(self, test: dict) -> None:
+        """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions."""
+        subject = test["subject"].split(">")[-1].strip().capitalize()
+        with TRACKER.task(f"Interro de {subject} ({self.child.display_name})", total=2) as t:
+            t.step("Fiche de révision")
+            try:
+                self.generate_fiche(test)
+            except Exception as exc:
+                log.warning("Fiche impossible pour %s : %s", test["key"], exc)
+                state = self.tests_state()
+                state.setdefault(test["key"], {})["fiche_error"] = str(exc)
+                self._save_tests(state)
+            t.step("Exercices pour s'entraîner")
+            try:
+                self.generate_training(test)
+            except Exception as exc:
+                state = self.tests_state()
+                state.setdefault(test["key"], {})["training_error"] = str(exc)
+                self._save_tests(state)
+                raise
+            finally:
+                self._notify_ready(test)
+
     def questions_text(self, key: str) -> str | None:
         path = self.questions_dir / f"{_slug(key)}.md"
         return path.read_text(encoding="utf-8") if path.exists() else None
@@ -403,14 +683,30 @@ class RevisionService:
             log.info("Préparation des révisions déjà en cours pour %s", self.child.id)
             return
         try:
-            self._notify_new_tests(tests, today)
-            if ai.available(self.settings.data_dir) or self.ask is not ai.ask_claude:
-                self.summarize_pending()
-                self._prepare_questions(tests, today)
-            else:
-                log.info("Claude non configuré : pas de résumé ni de questions")
+            with TRACKER.task(f"Révisions de {self.child.display_name}", total=3) as t:
+                t.step("Interros à venir")
+                self._notify_new_tests(tests, today)
+                if ai.available(self.settings.data_dir) or self.ask is not ai.ask_claude:
+                    t.step("Résumés des nouveaux cours")
+                    self.summarize_pending()
+                    t.step("Fiches et interros blanches")
+                    self._prepare_questions(tests, today)
+                else:
+                    log.info("Claude non configuré : pas de résumé ni de questions")
         finally:
             self.lock.release()
+
+    def run_locked(self, label: str, fn: Callable[[], Any]) -> None:
+        """Lance une préparation demandée depuis l'appli, après celle en cours s'il y en a une."""
+        with TRACKER.task(label) as t:
+            if not self.lock.acquire(blocking=False):
+                t.wait(f"En attente : une autre préparation est en cours pour {self.child.display_name}")
+                self.lock.acquire()
+            try:
+                t.run("En cours")
+                fn()
+            finally:
+                self.lock.release()
 
     def _notify_new_tests(self, tests: list[dict], today: dt.date) -> None:
         state = self.tests_state()
@@ -432,16 +728,33 @@ class RevisionService:
         self._save_tests(state)
 
     def summarize_pending(self) -> int:
+        todo = self.library.pending()[: self.settings.ai_max_per_run]
+        if not todo:
+            return 0
+        with TRACKER.task(f"Résumés des cours de {self.child.display_name}", total=len(todo)) as task:
+            return self._summarize(todo, task)
+
+    def _summarize(self, todo: list[dict], task) -> int:
         done = 0
-        for entry in self.library.pending()[: self.settings.ai_max_per_run]:
+        for i, entry in enumerate(todo, 1):
+            task.step(f"{entry['subject'].split('>')[-1].strip().capitalize()} · « {entry['name']} » ({i}/{len(todo)})")
             path = self.library.path_of(entry)
-            text = pdf_text(path)
-            scanned = len(text) < 200
-            body = (f"\nLe texte n'a pas pu être extrait : lis le fichier « {path.name} » du dossier courant."
-                    if scanned else f"\n--- COURS ---\n{text[:MAX_PDF_TEXT]}\n--- FIN DU COURS ---")
+            kind = entry.get("kind") or "pdf"
+            image = kind in ("image", "photo")
+            text = path.read_text(encoding="utf-8") if kind == "texte" else "" if image else pdf_text(path)
+            scanned = image or (kind == "pdf" and len(text) < 200)
+            if image:
+                body = (f"\nLe cours est une image ({'photo prise au téléphone' if kind == 'photo' else 'pièce jointe'}) : "
+                        f"lis le fichier « {path.name} » du dossier courant (texte, schémas, cartes, frises).")
+            elif scanned:
+                body = f"\nLe texte n'a pas pu être extrait : lis le fichier « {path.name} » du dossier courant."
+            else:
+                body = f"\n--- COURS ---\n{text[:MAX_PDF_TEXT]}\n--- FIN DU COURS ---"
             prompt = SUMMARY_PROMPT.format(
                 name=self.child.display_name, level=self.settings.revision_level,
-                subject=entry["subject"], date=_fr_date(entry["date"]), file=entry["name"],
+                subject=entry["subject"], date=_fr_date(entry["date"]),
+                file=(f"écrit par le professeur dans le cahier de textes : « {entry['name']} »" if kind == "texte"
+                      else f"photo « {entry['name']} »" if kind == "photo" else f"fichier « {entry['name']} »"),
                 context=f"\nCahier de textes : {entry['context']}" if entry.get("context") else "",
                 body=body,
             )
@@ -462,10 +775,12 @@ class RevisionService:
         state = self.tests_state()
         for t in tests:
             entry = state.get(t["key"], {})
-            if t["date"] > horizon or entry.get("questions_at"):
+            if t["date"] > horizon or entry.get("training_at") or entry.get("prepared_on") == today.isoformat():
                 continue
+            state.setdefault(t["key"], {})["prepared_on"] = today.isoformat()  # pas de nouvel essai avant demain
+            self._save_tests(state)
             try:
-                self.generate_questions(t)
+                self.prepare(t)
             except Exception as exc:
                 log.warning("Questions impossibles pour %s : %s", t["key"], exc)
                 state = self.tests_state()
@@ -473,9 +788,14 @@ class RevisionService:
                 self._save_tests(state)
 
     def generate_questions(self, test: dict) -> str:
-        courses = [f for f in self.library.for_subject(test["subject"]) if f["summary"]][:8]
+        photos = [f for f in self.library.photos_for(test["key"]) if f["summary"]]
+        photo_keys = {f["key"] for f in photos}
+        courses = photos + [f for f in self.library.for_subject(test["subject"])
+                            if f["summary"] and f["key"] not in photo_keys][:8]
         if courses:
-            summaries = "\n\n".join(f"### Cours du {_fr_date(f['date'])} — {f['name']}\n{f['summary']}" for f in courses)
+            summaries = "\n\n".join(
+                (f"### Photo du cours ajoutée par le parent pour cette interro — {f['name']}" if f.get("kind") == "photo"
+                 else f"### Cours du {_fr_date(f['date'])} — {f['name']}") + f"\n{f['summary']}" for f in courses)
         else:
             summaries = ("(Aucun cours PDF disponible pour cette matière : appuie-toi sur la description "
                          "de l'interro et sur le programme habituel de ce niveau, en le signalant.)")
@@ -494,13 +814,27 @@ class RevisionService:
         self._save_tests(state)
         try:
             self.notify(
-                f"{self.child.display_name} : interro blanche de {test['subject']} prête",
+                f"{self.child.display_name} : fiche et interro blanche de {test['subject']} prêtes",
                 f"Interro du {_fr_date(test['date'])}. Questions préparées à partir de "
                 f"{len(courses)} cours." + self._link(),
             )
         except Exception:
             log.exception("Notification des questions impossible")
         return text
+
+    def add_photo(self, test: dict, name: str, content: bytes) -> dict:
+        """Photo d'un cours prise au téléphone, rattachée à une interro."""
+        ext = image_ext(content)
+        if not ext:
+            raise ValueError("Ce fichier n'est pas une image JPEG, PNG, GIF ou WebP")
+        content, ext = _shrink(content, ext)
+        n = len(self.library.photos_for(test["key"])) + 1
+        label = f"Photo {n} — {name}" if name else f"Photo {n}"
+        key = hashlib.sha1(content).hexdigest()[:16]
+        self.library.add(subject=test["subject"], date=dt.date.fromisoformat(test["date"]), name=label, content=content,
+                         source="photo", kind="photo", ext=ext, extra={"test_key": test["key"]})
+        self.library.save()
+        return self.library.get(key)
 
     def _link(self) -> str:
         base = self.settings.public_url

@@ -46,7 +46,8 @@ x-casaos:
   main: pronote
   port_map: "8085"
   scheme: http
-  index: /discussions
+  index: /
+  icon: http://192.168.1.27:8085/static/icon.png
   title:
     fr_FR: Pronote
     en_US: Pronote

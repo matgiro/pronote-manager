@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pronote — rendez-vous dans l'agenda</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="dash">
+{% include "_top.html" %}
+<div class="agenda-wrap">
+  <a class="back-link" href="{{ back }}">← Retour</a>
+  <div class="card agenda-card">
+    <h2>📅 Créer un rendez-vous dans Google Agenda</h2>
+    {% if done %}
+      <div class="ok-box">
+        <b>C'est dans ton agenda ✓</b>
+        <p>« {{ done.title }} », le {{ done.date | frdt }}{% if done.time %} à {{ done.time.replace(":", "h") }}{% endif %}.
+          {% if done.reminder_labels %}Rappels : {{ done.reminder_labels | join(" et ") }}.{% endif %}
+          {% if done.guests %}Invitation envoyée à {{ done.guests | join(", ") }}.{% endif %}</p>
+        <div class="row"><a class="btnv" href="{{ back }}">Revenir aux messages</a>
+          <a class="btnv light" href="https://calendar.google.com/calendar/r/day/{{ done.date.replace('-', '/') }}" target="_blank" rel="noopener">Ouvrir Google Agenda</a></div>
+      </div>
+    {% else %}
+    {% if message %}
+      <div class="from-msg">
+        <div class="who">{{ child.first_name or child.display_name }} · {{ message.category }} · {{ message.author }} · {{ message.date | frdt }}</div>
+        <b>{{ message.title }}</b>
+        {% if dates %}<div class="dates-found">Dates trouvées dans le message :
+          {% for d in dates %}<button type="button" class="chip cal {{ 'red' if d.deadline }}" data-date="{{ d.date }}" data-time="{{ d.time }}" title="{{ d.snippet }}">{{ "⏰ " if d.deadline }}{{ d.date | frdt }}{% if d.time %} {{ d.time.replace(":", "h") }}{% endif %}</button>{% endfor %}
+        </div>{% endif %}
+      </div>
+    {% endif %}
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    {% if link %}
+      <div class="warn-box">
+        {% if not linked %}<b>Google Agenda n'est pas encore relié à l'appli.</b>
+          <p>Relie-le une fois dans <a href="/settings#agenda">⚙ Réglages › Google Agenda</a> pour que les rappels et les invitations soient faits automatiquement.
+          En attendant, ce bouton ouvre Google Agenda avec le rendez-vous pré-rempli (rappels à régler à la main).</p>
+        {% else %}<p>Tu peux quand même l'ajouter à la main :</p>{% endif %}
+        <a class="btnv" href="{{ link }}" target="_blank" rel="noopener">Ouvrir dans Google Agenda</a>
+      </div>
+    {% endif %}
+    <form method="post" class="agenda-form">
+      <label>Titre</label>
+      <input name="title" value="{{ form.title }}" required>
+      <div class="row">
+        <div><label>Date</label><input type="date" name="date" value="{{ form.date }}" required></div>
+        <div><label>Heure <small>(vide = toute la journée)</small></label><input type="time" name="time" value="{{ form.time or '' }}"></div>
+        <div><label>Durée</label><select name="duration">
+          {% for m, l in [(30, "30 min"), (60, "1 h"), (90, "1 h 30"), (120, "2 h"), (180, "3 h")] %}<option value="{{ m }}" {{ "selected" if (form.duration | int) == m }}>{{ l }}</option>{% endfor %}
+        </select></div>
+      </div>
+      <label>Rappels (notification)</label>
+      <div class="checks">
+        {% for r in reminders %}<label class="pick"><input type="checkbox" name="reminders" value="{{ r.minutes }}" {{ "checked" if r.minutes in form.reminders }}> {{ r.label }}</label>{% endfor %}
+      </div>
+      <label>Inviter</label>
+      {% if members %}<div class="checks">
+        {% for m in members %}<label class="pick"><input type="checkbox" name="guests" value="{{ m.email }}" {{ "checked" if m.email in form.guests }}> {{ m.name }} <small class="who">{{ m.email }}</small></label>{% endfor %}
+      </div>
+      {% else %}<p class="help">Aucun membre de la famille enregistré : ajoute-les dans <a href="/settings#famille">⚙ Réglages › Famille</a>.</p>{% endif %}
+      <label>Description</label>
+      <textarea name="description" rows="7">{{ form.description }}</textarea>
+      <div class="row"><button class="primary" type="submit">📅 {{ "Créer dans Google Agenda" if linked else "Préparer le rendez-vous" }}</button>
+        <a class="btnv light" href="{{ back }}">Annuler</a></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+<script>
+for (const b of document.querySelectorAll("[data-date]")) b.onclick = () => {
+  document.querySelector("[name=date]").value = b.dataset.date;
+  document.querySelector("[name=time]").value = b.dataset.time || "";
+};
+</script>
+</body>
+</html>

@@ -35,8 +35,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk Pronote.apk
+          # Lu par l'appli pour proposer la mise à jour (numéro = versionCode de l'APK)
+          printf '{"versionCode": %s, "notes": "%s"}\n' "${{ github.run_number }}" \
+            "$(git log -1 --format=%s | head -c 200 | tr -d '"\\')" > version.json
           gh release delete apk --yes --cleanup-tag || true
-          gh release create apk Pronote.apk --target "${{ github.sha }}" \
+          gh release create apk Pronote.apk version.json --target "${{ github.sha }}" \
             --title "Pronote Android (build ${{ github.run_number }})" \
             --notes "Sur le téléphone : ouvre cette page, télécharge Pronote.apk et installe-le."
 

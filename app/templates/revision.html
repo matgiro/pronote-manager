@@ -2,6 +2,8 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Révisions — {{ child.display_name }}</title>
 <style>
@@ -44,15 +46,13 @@
       <div class="row">
         <h3>{{ t.subject }} — {{ t.date | fr_date }}</h3>
         <form method="post" action="/revision/{{ child.id }}/questions?key={{ t.key | urlencode }}">
-          <button type="submit" {{ "disabled" if busy }}>{{ "Refaire les questions" if t.questions else "Préparer les questions maintenant" }}</button>
+          <button type="submit" {{ "disabled" if busy }}>{{ "Refaire la fiche et les exercices" if t.questions else "Préparer maintenant" }}</button>
         </form>
       </div>
       {% if t.description %}<div class="muted">{{ t.description }}</div>{% endif %}
       <div class="muted">Repérée via : {{ t.sources | join(", ") }}</div>
       {% if t.questions_error %}<div class="error">Questions non générées : {{ t.questions_error }}</div>{% endif %}
-      {% if t.questions %}
-      <details open><summary>Interro blanche ({{ t.questions_at[:16].replace("T", " à ") }})</summary><div class="md">{{ t.questions | markdown }}</div></details>
-      {% else %}<div class="muted">Les questions seront préparées automatiquement quelques jours avant.</div>{% endif %}
+      <div><a href="/revision/{{ child.id }}/entrainement?key={{ t.key | urlencode }}">🎯 S'entraîner (les réponses restent cachées)</a></div>
     </div>
     {% else %}<p class="muted">Aucune interro repérée dans Pronote pour les prochaines semaines.</p>{% endfor %}
   </section>
@@ -66,7 +66,7 @@
       {% for f in files %}
       <details>
         <summary>{{ f.date | fr_date }} · {{ f.name }}</summary>
-        <p><a href="/revision/{{ child.id }}/pdf/{{ f.key }}" target="_blank">Ouvrir le PDF</a>{% if f.context %} <span class="muted">— {{ f.context }}</span>{% endif %}</p>
+        <p><a href="/revision/{{ child.id }}/pdf/{{ f.key }}" target="_blank">{{ "Lire le cours écrit" if f.kind == "texte" else "Voir l'image" if f.kind in ("image", "photo") else "Ouvrir le PDF" }}</a>{% if f.context %} <span class="muted">— {{ f.context }}</span>{% endif %}</p>
         {% if f.summary %}<div class="md">{{ f.summary | markdown }}</div>
         {% elif f.error %}<div class="error">Résumé impossible : {{ f.error }}</div>
         {% else %}<div class="muted">Résumé à venir.</div>{% endif %}
