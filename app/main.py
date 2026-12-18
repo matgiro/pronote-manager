@@ -606,31 +606,6 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                                                     "created": dt.datetime.now(service.tz).isoformat(timespec="minutes")})
         return _agenda_page(request, c, message, key, back, form, done=event)
 
-    consignes = agenda.JsonFile(Path(settings.data_dir) / "consignes-claude.json")
-
-    @app.get("/api/consignes")
-    def get_consignes():
-        data = consignes.load()
-        return {"resume": data.get("resume", ""), "interro": data.get("interro", "")}
-
-    @app.post("/api/consignes")
-    def save_consignes(body: dict = Body(...)):
-        values = {k: str(body.get(k) or "").strip()[:2000] for k in ("resume", "interro")}
-        consignes.update(lambda d: d.update(values))
-        return values
-
-    @app.post("/api/consignes/refaire")
-    def redo_summaries():
-        """Refaire les résumés de cours avec les nouvelles consignes (5 par passage, toutes les 30 min)."""
-        n = 0
-        for rev in service.revision.values():
-            for f in rev.library.files():
-                if f.get("summary"):
-                    f["summary"], n = None, n + 1
-            rev.library.save()
-            service.run(rev.summarize_pending, background=background)
-        return {"ok": True, "count": n}
-
     @app.get("/api/update")
     def update_status():
         return updater.public()
@@ -798,7 +773,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "members": family.members(), "agenda_url": family.agenda().get("url", ""),
             "script": agenda.script_code(family.agenda()["secret"]),
             "parent_code_set": parent_code.is_set(), "update": updater.public(),
-            "consignes": consignes.load(), "levels": children_mod.LEVELS,
+            "levels": children_mod.LEVELS,
         })
 
     @app.get("/api/children")
@@ -1030,15 +1005,22 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         return RedirectResponse(f"/revision/{child_id}", status_code=303)
 
     @app.post("/revision/{child_id}/questions")
-    def revision_questions(child_id: str, key: str, back: str = ""):
+    async def revision_questions(request: Request, child_id: str, key: str, back: str = ""):
+        """Préparer ou refaire la fiche et/ou les exercices d'une interro, avec une consigne ponctuelle facultative."""
         rev = _rev(child_id)
         test = next((t for t in _tests(child_id) if t["key"] == key), None)
         if test is None:
             raise HTTPException(404, "Interro inconnue")
+        form = await request.form()
+        consigne = str(form.get("consigne") or "").strip()[:2000]
+        what = str(form.get("quoi") or "tout")
+        if what not in ("tout", "fiche", "exercices"):
+            raise HTTPException(400, "Choix inconnu")
 
         def job():
             try:
-                rev.run_locked(f"Préparer maintenant ({rev.child.display_name})", lambda: rev.prepare(test))
+                rev.run_locked(f"Préparer maintenant ({rev.child.display_name})",
+                               lambda: rev.prepare(test, consigne, what))
             except Exception:
                 log.exception("Questions impossibles pour %s", key)
 

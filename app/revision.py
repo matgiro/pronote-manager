@@ -533,15 +533,10 @@ def parse_fiche(text: str) -> dict:
     return data
 
 
-def parent_instructions(data_dir, kind: str) -> str:
-    """Consignes du parent pour Claude (⚙ Réglages > Claude), à ajouter à la fin d'une demande.
-    kind : « resume » (résumés de cours) ou « interro » (fiches et exercices)."""
-    try:
-        text = str(json.loads((Path(data_dir) / "consignes-claude.json").read_text(encoding="utf-8")).get(kind) or "")
-    except (OSError, ValueError):
-        return ""
-    text = text.strip()[:2000]
-    return f"\n\nConsignes du parent, à suivre en priorité (sans sortir du format demandé) :\n{text}" if text else ""
+def consigne_text(text: str | None) -> str:
+    """Consigne ponctuelle du parent pour refaire une fiche ou des exercices, ajoutée à la fin de la demande."""
+    text = (text or "").strip()[:2000]
+    return f"\n\nConsigne du parent pour cette fois, à suivre en priorité (sans sortir du format demandé) :\n{text}" if text else ""
 
 
 class RevisionService:
@@ -593,18 +588,18 @@ class RevisionService:
             parts.append(f"{head}\n{body}")
         return courses, "\n\n".join(parts)
 
-    def generate_fiche(self, test: dict) -> dict:
+    def generate_fiche(self, test: dict, consigne: str = "") -> dict:
         """Fiche de préparation de l'interro, sur le modèle de la fiche d'histoire de Matthieu."""
         courses, text = self._course_material(test)
         prompt = FICHE_PROMPT.format(
             name=self.child.display_name, level=self.level, subject=test["subject"],
             date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
-            instructions=parent_instructions(self.settings.data_dir, "interro"),
+            instructions=consigne_text(consigne),
             courses=text or "(Aucun cours récupéré : fais une fiche à partir de la description de "
                                          "l'interro et du programme habituel de ce niveau, et dis-le dans la problématique.)",
         )
         fiche = parse_fiche(self.ask(prompt, data_dir=self.settings.data_dir))
-        fiche.update({"courses_used": len(courses), "made_at": _now()})
+        fiche.update({"courses_used": len(courses), "made_at": _now(), "consigne": (consigne or "").strip()[:2000]})
         self.questions_dir.mkdir(parents=True, exist_ok=True)
         _write_json(self.questions_dir / f"{_slug(test['key'])}.fiche.json", fiche)
         state = self.tests_state()
@@ -620,18 +615,19 @@ class RevisionService:
         path = self._training_path(key)
         return _read_json(path, None) if path.exists() else None
 
-    def generate_training(self, test: dict) -> dict:
+    def generate_training(self, test: dict, consigne: str = "") -> dict:
         from . import training
 
         courses, text = self._course_material(test)
         prompt = training.PROMPT.format(
             name=self.child.display_name, level=self.level, subject=test["subject"],
             date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
-            instructions=parent_instructions(self.settings.data_dir, "interro"),
+            instructions=consigne_text(consigne),
             courses=text or "(Aucun cours récupéré : appuie-toi sur la description de l'interro et le programme habituel.)",
         )
         data = training.parse(self.ask(prompt, data_dir=self.settings.data_dir))
-        data.update({"made_at": _now(), "courses_used": len(courses), "subject": test["subject"], "date": test["date"]})
+        data.update({"made_at": _now(), "courses_used": len(courses), "subject": test["subject"], "date": test["date"],
+                     "consigne": (consigne or "").strip()[:2000]})
         self.questions_dir.mkdir(parents=True, exist_ok=True)
         _write_json(self._training_path(test["key"]), {**data, "attempts": []})
         state = self.tests_state()
@@ -683,21 +679,28 @@ class RevisionService:
         except Exception:
             log.exception("Notification de préparation impossible")
 
-    def prepare(self, test: dict) -> None:
-        """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions."""
+    def prepare(self, test: dict, consigne: str = "", what: str = "tout") -> None:
+        """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions.
+        what : « tout », « fiche » ou « exercices » ; consigne : demande ponctuelle du parent pour cette fois."""
         subject = test["subject"].split(">")[-1].strip().capitalize()
-        with TRACKER.task(f"Interro de {subject} ({self.child.display_name})", total=2) as t:
-            t.step("Fiche de révision")
+        do_fiche, do_training = what in ("tout", "fiche"), what in ("tout", "exercices")
+        with TRACKER.task(f"Interro de {subject} ({self.child.display_name})", total=do_fiche + do_training) as t:
+            if do_fiche:
+                t.step("Fiche de révision")
             try:
-                self.generate_fiche(test)
+                if do_fiche:
+                    self.generate_fiche(test, consigne)
             except Exception as exc:
                 log.warning("Fiche impossible pour %s : %s", test["key"], exc)
                 state = self.tests_state()
                 state.setdefault(test["key"], {})["fiche_error"] = str(exc)
                 self._save_tests(state)
+            if not do_training:
+                self._notify_ready(test)
+                return
             t.step("Exercices pour s'entraîner")
             try:
-                self.generate_training(test)
+                self.generate_training(test, consigne)
             except Exception as exc:
                 state = self.tests_state()
                 state.setdefault(test["key"], {})["training_error"] = str(exc)
@@ -789,7 +792,7 @@ class RevisionService:
                 file=(f"écrit par le professeur dans le cahier de textes : « {entry['name']} »" if kind == "texte"
                       else f"photo « {entry['name']} »" if kind == "photo" else f"fichier « {entry['name']} »"),
                 context=f"\nCahier de textes : {entry['context']}" if entry.get("context") else "",
-                body=body, instructions=parent_instructions(self.settings.data_dir, "resume"),
+                body=body, instructions="",
             )
             try:
                 entry["summary"] = self.ask(prompt, data_dir=self.settings.data_dir,

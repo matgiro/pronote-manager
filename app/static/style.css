@@ -301,3 +301,18 @@ figure.schema-box svg { width:100%; max-width:440px; height:auto; color:#1d2330;
 fieldset.kid.removed { opacity:.45; border-style:dashed; }
 fieldset.kid.removed input, fieldset.kid.removed select { pointer-events:none; }
 fieldset.kid.new { border-color:var(--accent); }
+
+/* Refaire une fiche / des exercices avec une consigne ponctuelle */
+details.redo { display:inline-block; vertical-align:top; }
+details.redo[open] { display:block; margin-top:.5rem; }
+details.redo > summary { list-style:none; cursor:pointer; display:inline-block; }
+details.redo > summary::-webkit-details-marker { display:none; }
+.redo-form { display:grid; gap:.45rem; margin-top:.5rem; padding:.7rem; border:1px solid var(--line, #e5e7eb); border-radius:10px; background:var(--soft, #f8fafc); }
+.redo-what { display:flex; flex-wrap:wrap; gap:.4rem .9rem; }
+.redo-what label { display:flex; align-items:center; gap:.3rem; font-size:.92rem; }
+.redo-label { font-size:.85rem; color:var(--muted, #64748b); }
+.redo-form textarea { width:100%; box-sizing:border-box; font:inherit; padding:.5rem; border-radius:8px; border:1px solid var(--line, #d1d5db); }
+.redo-form button { justify-self:start; }
+.redo-label { display:grid; gap:.3rem; }
+.redo-what label { display:inline-flex !important; width:auto; margin:0; padding:0; font-weight:500; color:var(--text); }
+.redo-what input[type=radio] { width:auto !important; margin:0; flex:none; }

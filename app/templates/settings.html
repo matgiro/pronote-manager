@@ -17,7 +17,6 @@
     <a href="#famille">👪 Famille</a>
     <a href="#agenda">📅 Google Agenda</a>
     <a href="#claude">🤖 Claude</a>
-    <a href="#consignes">✍️ Consignes Claude</a>
     <a href="#code">🔒 Code parent</a>
     <a href="#maj">🔄 Mises à jour</a>
     <a href="#appli" class="native-only" hidden>📱 Appli</a>
@@ -127,16 +126,6 @@
     </div>
   </form>
 
-  <form class="card set" id="consignes" autocomplete="off">
-    <div class="set-h"><span class="ico">✍️</span><div><h2>Consignes pour Claude</h2><p class="help">Ajoutées à chaque demande. Exemples : « fais des phrases très courtes », « toujours un exemple chiffré », « mets les mots-clés en gras et évite les longues listes ».</p></div></div>
-    <label for="c-resume">Pour les résumés de cours</label>
-    <textarea id="c-resume" name="resume" rows="3" maxlength="2000">{{ consignes.resume or "" }}</textarea>
-    <label for="c-interro">Pour les fiches de révision et les exercices « S'entraîner »</label>
-    <textarea id="c-interro" name="interro" rows="3" maxlength="2000">{{ consignes.interro or "" }}</textarea>
-    <div class="row"><button class="primary" type="submit">Enregistrer</button>
-      <button type="button" id="c-redo">Refaire les résumés de cours avec ces consignes</button></div>
-    <p class="help" id="c-status" role="status">Les nouvelles fiches et exercices les suivront ; pour une interro déjà préparée, clique sur « Préparer maintenant ».</p>
-  </form>
 
   <form class="card set" id="code" autocomplete="off">
     <div class="set-h"><span class="ico">🔒</span><div><h2>Code parent</h2><p class="help">Affiche les réponses des exercices « S'entraîner » et efface les résultats.
@@ -339,24 +328,6 @@ document.getElementById("ag-test").onclick = async (e) => {
     agShow("Le script répond ✓ Agenda : " + d.calendar); agState.textContent = "relié ✓"; agState.className = "okt";
   } catch (err) { agShow(err.message, true); }
   e.target.disabled = false;
-};
-// Consignes pour Claude
-const cf = document.getElementById("consignes"), cStatus = document.getElementById("c-status");
-cf.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    const r = await fetch("/api/consignes", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ resume: cf.resume.value, interro: cf.interro.value }) });
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    cStatus.style.color = ""; cStatus.textContent = "Consignes enregistrées ✓";
-  } catch (err) { cStatus.style.color = "var(--bad)"; cStatus.textContent = err.message; }
-});
-document.getElementById("c-redo").onclick = async (e) => {
-  e.target.disabled = true;
-  try {
-    const r = await fetch("/api/consignes/refaire", { method: "POST" }); const d = await r.json();
-    cStatus.style.color = ""; cStatus.textContent = d.count + " résumé(s) à refaire : 5 sont refaits tout de suite, les autres aux mises à jour suivantes (toutes les 30 min).";
-  } catch (err) { cStatus.style.color = "var(--bad)"; cStatus.textContent = err.message; }
 };
 // Mises à jour (CasaOS)
 const upStatus = document.getElementById("up-status");

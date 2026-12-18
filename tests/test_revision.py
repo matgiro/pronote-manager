@@ -322,8 +322,8 @@ def test_activity_progress(settings):
         assert 'id="activity"' in client.get("/").text
 
 
-def test_schemas_and_parent_instructions(settings):
-    """Schémas SVG (nettoyés) dans les fiches et les résumés ; consignes du parent ajoutées aux demandes à Claude."""
+def test_schemas_and_one_off_instructions(settings):
+    """Schémas SVG (nettoyés) dans les fiches et les résumés ; consigne ponctuelle du parent pour refaire une fiche ou des exercices."""
     import json as _json
 
     from app.svg import sanitize
@@ -349,7 +349,6 @@ def test_schemas_and_parent_instructions(settings):
             return "## L'essentiel\nPythagore.\n\n```svg\n" + svg + "\n```\n"
         return training_json()
 
-    (settings.data_dir / "consignes-claude.json").write_text(_json.dumps({"resume": "Phrases très courtes.", "interro": "Toujours un exemple chiffré."}))
     app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()),
                      start_scheduler=False, ask=ask, background=False)
     with TestClient(app) as client:
@@ -360,11 +359,25 @@ def test_schemas_and_parent_instructions(settings):
         assert "Triangle rectangle en A" in page and "<polygon" in page and "Vide" not in page
         assert "<b>A</b>" in page
         summary_prompts = [p for p in prompts if "fiche de révision en français" in p]
-        assert summary_prompts and all("Phrases très courtes." in p and "```svg" in p for p in summary_prompts)
-        assert all("Toujours un exemple chiffré." in p for p in prompts if "Fais LA fiche" in p or "entraînement en 4 niveaux" in p)
+        assert summary_prompts and all("```svg" in p and "Consigne du parent" not in p for p in summary_prompts)
+        assert not any("Consigne du parent" in p for p in prompts)
         assert any("élève de collège" in p for p in prompts)
         child = client.get("/enfant/college").text
         assert 'class="schema-box"' in child and "<polygon" in child
+        assert 'name="consigne"' in child and "Refaire…" in child
+        assert "Consignes pour Claude" not in client.get("/settings").text
+
+        # Refaire seulement la fiche, avec une consigne pour cette fois
+        prompts.clear()
+        r = client.post(f"/revision/college/questions?key={test['key']}&back=/enfant/college%23co",
+                        data={"quoi": "fiche", "consigne": "Toujours un exemple chiffré."}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/enfant/college#co"
+        assert len(prompts) == 1 and "Fais LA fiche" in prompts[0] and "Toujours un exemple chiffré." in prompts[0]
+        # Les exercices seuls, sans consigne : la consigne précédente n'est pas gardée
+        prompts.clear()
+        client.post(f"/revision/college/questions?key={test['key']}", data={"quoi": "exercices"})
+        assert len(prompts) == 1 and "Fais LA fiche" not in prompts[0] and "Consigne du parent" not in prompts[0]
+        assert client.post(f"/revision/college/questions?key={test['key']}", data={"quoi": "x"}).status_code == 400
 
 
 def test_add_remove_children_and_level(settings):
