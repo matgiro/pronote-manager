@@ -55,7 +55,27 @@ def ent_choices() -> list[dict[str, str]]:
     return choices
 
 
+LEVELS = ("collège", "lycée")
+
+
+def guess_level(child: Child) -> str:
+    if child.level in LEVELS:
+        return child.level
+    return "lycée" if "lyc" in (child.id + child.pronote_url).lower() else "collège"
+
+
+def _slug(text: str) -> str:
+    import re
+    import unicodedata
+
+    plain = "".join(c for c in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(c) != "Mn")
+    return re.sub(r"[^a-z0-9]+", "-", plain).strip("-") or "enfant"
+
+
 class ChildrenStore:
+    """children.json : réglages des enfants de config.yaml, enfants ajoutés (« added ») et
+    enfants retirés (« removed ») depuis ⚙ Réglages."""
+
     def __init__(self, data_dir: Path):
         self.path = Path(data_dir) / "children.json"
         self._lock = threading.Lock()
@@ -67,31 +87,65 @@ class ChildrenStore:
             return {}
 
     def apply(self, settings: Settings) -> None:
-        """Applique les réglages enregistrés aux enfants de la configuration."""
+        """Applique les réglages enregistrés : valeurs modifiées, enfants ajoutés ou retirés."""
         saved = self.load()
+        known = {c.id for c in settings.children}
+        for cid, values in saved.items():
+            if values.get("added") and cid not in known and not values.get("removed"):
+                settings.children.append(Child(id=cid, display_name=values.get("first_name") or cid,
+                                               pronote_url=values.get("pronote_url") or ""))
+        settings.children[:] = [c for c in settings.children if not (saved.get(c.id) or {}).get("removed")] \
+            or settings.children[:1]
         for child in settings.children:
             values = saved.get(child.id)
             if values:
                 _apply(child, values)
 
     def save(self, settings: Settings, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        by_id = {c.id: c for c in settings.children}
+        """items : un dict par enfant ; sans « id » = nouvel enfant ; « removed »: true = à retirer."""
         with self._lock:
             saved = self.load()
+            by_id = {c.id: c for c in settings.children}
+            kept = [i for i in items if not i.get("removed")]
+            if not kept:
+                raise ValueError("Il faut garder au moins un enfant")
             for item in items:
-                child = by_id.get(str(item.get("id")))
-                if child is None:
-                    raise ValueError(f"Enfant inconnu : {item.get('id')}")
+                cid = str(item.get("id") or "")
+                if item.get("removed"):
+                    if cid in by_id:
+                        saved[cid] = {**saved.get(cid, {}), "removed": True}
+                    continue
                 values = {k: str(item.get(k) or "").strip() for k in FIELDS}
                 if not values["first_name"]:
                     raise ValueError("Le prénom est obligatoire")
                 url = values["pronote_url"]
                 if url and not url.startswith(("http://", "https://")):
                     raise ValueError(f"Adresse Pronote invalide pour {values['first_name']} : elle doit commencer par https://")
+                if cid not in by_id and not url:
+                    raise ValueError(f"Indique l'adresse Pronote de {values['first_name']}")
                 if values["ent"] and values["ent"] not in {c["value"] for c in ent_choices()}:
                     raise ValueError(f"ENT inconnu : {values['ent']}")
-                saved[child.id] = values
-                _apply(child, values)
+                current = by_id.get(cid)
+                level = str(item.get("level") or (guess_level(current) if current else "collège"))
+                if level not in LEVELS:
+                    raise ValueError(f"Niveau inconnu pour {values['first_name']} : {level}")
+                revision = bool(item["revision"]) if "revision" in item else bool(current and current.revision)
+                values.update(level=level, revision=revision)
+                if cid not in by_id:  # nouvel enfant
+                    base = _slug(values["first_name"])
+                    cid, n = base, 2
+                    while cid in by_id or cid in saved:
+                        cid, n = f"{base}-{n}", n + 1
+                    values["added"] = True
+                    child = Child(id=cid, display_name=values["first_name"], pronote_url=url)
+                    settings.children.append(child)
+                    by_id[cid] = child
+                elif saved.get(cid, {}).get("added"):
+                    values["added"] = True
+                saved[cid] = values
+                _apply(by_id[cid], values)
+            removed = {cid for cid, v in saved.items() if v.get("removed")}
+            settings.children[:] = [c for c in settings.children if c.id not in removed]
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -108,11 +162,15 @@ def _apply(child: Child, values: dict[str, Any]) -> None:
         child.pronote_url = values["pronote_url"]
     if child.last_name:
         child.child_name = None  # le nom + prénom suffisent pour choisir l'enfant
+    if values.get("level") in LEVELS:
+        child.level = values["level"]
+    if "revision" in values:
+        child.revision = bool(values["revision"])
 
 
 def public(settings: Settings) -> list[dict[str, Any]]:
     return [
         {"id": c.id, "first_name": c.first_name or c.display_name, "last_name": c.last_name,
-         "ent": c.ent or "", "pronote_url": c.pronote_url, "revision": c.revision}
+         "ent": c.ent or "", "pronote_url": c.pronote_url, "revision": c.revision, "level": guess_level(c)}
         for c in settings.children
     ]

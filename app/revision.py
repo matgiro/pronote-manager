@@ -441,8 +441,13 @@ Fais une fiche de révision en français, en Markdown, d'une page au plus :
 - **L'essentiel** en 2 ou 3 phrases ;
 - les notions, définitions et formules clés (formules en texte lisible) ;
 - les méthodes ou exemples types à savoir refaire ;
-- les pièges ou erreurs fréquentes s'il y en a.
-Reste fidèle au cours, n'invente rien qui n'y est pas. Réponds uniquement avec la fiche.
+- les pièges ou erreurs fréquentes s'il y en a ;
+- quand un dessin aide à comprendre (géométrie surtout : figure codée avec les points nommés, angles,
+  longueurs ; aussi schéma de sciences, graphique, repère, carte simplifiée), ajoute 1 à 3 schémas,
+  chacun dans un bloc de code ```svg contenant un <svg viewBox="0 0 400 300"> simple : traits nets
+  (stroke-width 2), couleurs franches, textes en font-size 16 ou plus, pas d'image ni de script.
+  Fais d'abord un exemple type du cours (avec des valeurs) quand c'est de la géométrie.
+Reste fidèle au cours, n'invente rien qui n'y est pas. Réponds uniquement avec la fiche.{instructions}
 {body}"""
 
 QUESTIONS_PROMPT = """Tu prépares {name}, élève de {level}, à une interrogation de {subject} le {date}.
@@ -486,12 +491,18 @@ Réponds UNIQUEMENT avec un objet JSON, sans texte autour, de cette forme :
   "definitions": [{{"mot": "Calife", "definition": "« **Successeur** » de Mohammed, chef religieux, politique et militaire."}}],
   "mots_utiles": [{{"mot": "Souk", "definition": "marché."}}],
   "methode": ["Ce qu'il faut savoir refaire (calcul, schéma, carte…)"],
+  "schemas": [{{"titre": "Exemple : triangle rectangle", "svg": "<svg viewBox=\"0 0 400 300\" xmlns=\"http://www.w3.org/2000/svg\">…</svg>",
+               "legende": "Ce qu'il faut remarquer sur le dessin."}}],
   "defi": "Un petit défi pour s'entraîner seul (réciter, refaire, cacher les définitions…)."
 }}
 Règles : "frise" seulement s'il y a des dates (sinon []), 8 dates au plus, dans l'ordre ;
 2 à 4 "parties" de 3 à 5 points ; "encadre" facultatif (un schéma simple, les éléments clés, une formule) ;
 "definitions" = les mots à savoir par cœur (jusqu'à 10) ; "mots_utiles" facultatif ; "methode" pour les matières
-où il faut savoir faire (maths, sciences, langues…), sinon [] ; tout en français."""
+où il faut savoir faire (maths, sciences, langues…), sinon [] ;
+"schemas" : 1 à 3 dessins quand ils aident (TOUJOURS en géométrie : figures codées avec points nommés, angles,
+longueurs, exemples types ; aussi schémas de sciences, graphiques, cartes simplifiées), sinon [] ; chaque "svg" est
+un <svg viewBox="0 0 400 300"> simple : traits nets, couleurs franches, textes en font-size 16 ou plus, sans image
+ni script ; tout en français.{instructions}"""
 
 FICHE_COLORS = ["#0F766E", "#C2410C", "#1D4ED8", "#BE185D", "#15803D", "#6D28D9", "#1E3A8A", "#115E59"]
 FICHE_SOFT = ["#E6F6F3", "#FFF1E6", "#E8EFFD", "#FCE9F2", "#E8F6EC", "#F0EAFB", "#E8EDF8", "#E3F2F0"]
@@ -505,7 +516,7 @@ def parse_fiche(text: str) -> dict:
     data = json.loads(text[start:end + 1])
     if not isinstance(data, dict) or not data.get("titre"):
         raise ValueError("Fiche incomplète (pas de titre)")
-    lists = ("frise", "parties", "definitions", "mots_utiles", "methode")
+    lists = ("frise", "parties", "definitions", "mots_utiles", "methode", "schemas")
     for key in lists:
         if not isinstance(data.get(key), list):
             data[key] = []
@@ -515,7 +526,17 @@ def parse_fiche(text: str) -> dict:
         if not isinstance(part.get("encadre"), dict) or not part["encadre"].get("items"):
             part["encadre"] = None
     data["frise"] = [d for d in data["frise"] if isinstance(d, dict) and d.get("date")][:8]
+    from .svg import sanitize
+
+    data["schemas"] = [{**d, "svg": sanitize(d.get("svg"))} for d in data["schemas"]
+                       if isinstance(d, dict) and sanitize(d.get("svg"))][:3]
     return data
+
+
+def consigne_text(text: str | None) -> str:
+    """Consigne ponctuelle du parent pour refaire une fiche ou des exercices, ajoutée à la fin de la demande."""
+    text = (text or "").strip()[:2000]
+    return f"\n\nConsigne du parent pour cette fois, à suivre en priorité (sans sortir du format demandé) :\n{text}" if text else ""
 
 
 class RevisionService:
@@ -531,6 +552,11 @@ class RevisionService:
         self.tests_path = Path(settings.data_dir) / "revision" / child.id / "tests.json"
         self.questions_dir = self.tests_path.parent / "questions"
         self.lock = threading.Lock()
+
+    @property
+    def level(self) -> str:
+        """Niveau réglé pour l'enfant (⚙ Réglages > Enfants), sinon celui de config.yaml."""
+        return getattr(self.child, "level", "") or self.settings.revision_level
 
     # ---- état des interros suivies
     def tests_state(self) -> dict[str, dict]:
@@ -562,17 +588,18 @@ class RevisionService:
             parts.append(f"{head}\n{body}")
         return courses, "\n\n".join(parts)
 
-    def generate_fiche(self, test: dict) -> dict:
+    def generate_fiche(self, test: dict, consigne: str = "") -> dict:
         """Fiche de préparation de l'interro, sur le modèle de la fiche d'histoire de Matthieu."""
         courses, text = self._course_material(test)
         prompt = FICHE_PROMPT.format(
-            name=self.child.display_name, level=self.settings.revision_level, subject=test["subject"],
+            name=self.child.display_name, level=self.level, subject=test["subject"],
             date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
+            instructions=consigne_text(consigne),
             courses=text or "(Aucun cours récupéré : fais une fiche à partir de la description de "
                                          "l'interro et du programme habituel de ce niveau, et dis-le dans la problématique.)",
         )
         fiche = parse_fiche(self.ask(prompt, data_dir=self.settings.data_dir))
-        fiche.update({"courses_used": len(courses), "made_at": _now()})
+        fiche.update({"courses_used": len(courses), "made_at": _now(), "consigne": (consigne or "").strip()[:2000]})
         self.questions_dir.mkdir(parents=True, exist_ok=True)
         _write_json(self.questions_dir / f"{_slug(test['key'])}.fiche.json", fiche)
         state = self.tests_state()
@@ -588,17 +615,19 @@ class RevisionService:
         path = self._training_path(key)
         return _read_json(path, None) if path.exists() else None
 
-    def generate_training(self, test: dict) -> dict:
+    def generate_training(self, test: dict, consigne: str = "") -> dict:
         from . import training
 
         courses, text = self._course_material(test)
         prompt = training.PROMPT.format(
-            name=self.child.display_name, level=self.settings.revision_level, subject=test["subject"],
+            name=self.child.display_name, level=self.level, subject=test["subject"],
             date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
+            instructions=consigne_text(consigne),
             courses=text or "(Aucun cours récupéré : appuie-toi sur la description de l'interro et le programme habituel.)",
         )
         data = training.parse(self.ask(prompt, data_dir=self.settings.data_dir))
-        data.update({"made_at": _now(), "courses_used": len(courses), "subject": test["subject"], "date": test["date"]})
+        data.update({"made_at": _now(), "courses_used": len(courses), "subject": test["subject"], "date": test["date"],
+                     "consigne": (consigne or "").strip()[:2000]})
         self.questions_dir.mkdir(parents=True, exist_ok=True)
         _write_json(self._training_path(test["key"]), {**data, "attempts": []})
         state = self.tests_state()
@@ -633,7 +662,7 @@ class RevisionService:
         if ex == "redaction":
             ask = lambda prompt: self.ask(prompt, data_dir=self.settings.data_dir)
             result = training.grade_redaction(data, answers, ask, self.child.display_name,
-                                              self.settings.revision_level, data.get("subject", ""))
+                                              self.level, data.get("subject", ""))
         else:
             result = training.grade_auto(data, ex, answers)
         self.save_attempt(key, result, answers)
@@ -650,21 +679,28 @@ class RevisionService:
         except Exception:
             log.exception("Notification de préparation impossible")
 
-    def prepare(self, test: dict) -> None:
-        """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions."""
+    def prepare(self, test: dict, consigne: str = "", what: str = "tout") -> None:
+        """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions.
+        what : « tout », « fiche » ou « exercices » ; consigne : demande ponctuelle du parent pour cette fois."""
         subject = test["subject"].split(">")[-1].strip().capitalize()
-        with TRACKER.task(f"Interro de {subject} ({self.child.display_name})", total=2) as t:
-            t.step("Fiche de révision")
+        do_fiche, do_training = what in ("tout", "fiche"), what in ("tout", "exercices")
+        with TRACKER.task(f"Interro de {subject} ({self.child.display_name})", total=do_fiche + do_training) as t:
+            if do_fiche:
+                t.step("Fiche de révision")
             try:
-                self.generate_fiche(test)
+                if do_fiche:
+                    self.generate_fiche(test, consigne)
             except Exception as exc:
                 log.warning("Fiche impossible pour %s : %s", test["key"], exc)
                 state = self.tests_state()
                 state.setdefault(test["key"], {})["fiche_error"] = str(exc)
                 self._save_tests(state)
+            if not do_training:
+                self._notify_ready(test)
+                return
             t.step("Exercices pour s'entraîner")
             try:
-                self.generate_training(test)
+                self.generate_training(test, consigne)
             except Exception as exc:
                 state = self.tests_state()
                 state.setdefault(test["key"], {})["training_error"] = str(exc)
@@ -751,12 +787,12 @@ class RevisionService:
             else:
                 body = f"\n--- COURS ---\n{text[:MAX_PDF_TEXT]}\n--- FIN DU COURS ---"
             prompt = SUMMARY_PROMPT.format(
-                name=self.child.display_name, level=self.settings.revision_level,
+                name=self.child.display_name, level=self.level,
                 subject=entry["subject"], date=_fr_date(entry["date"]),
                 file=(f"écrit par le professeur dans le cahier de textes : « {entry['name']} »" if kind == "texte"
                       else f"photo « {entry['name']} »" if kind == "photo" else f"fichier « {entry['name']} »"),
                 context=f"\nCahier de textes : {entry['context']}" if entry.get("context") else "",
-                body=body,
+                body=body, instructions="",
             )
             try:
                 entry["summary"] = self.ask(prompt, data_dir=self.settings.data_dir,
@@ -800,7 +836,7 @@ class RevisionService:
             summaries = ("(Aucun cours PDF disponible pour cette matière : appuie-toi sur la description "
                          "de l'interro et sur le programme habituel de ce niveau, en le signalant.)")
         prompt = QUESTIONS_PROMPT.format(
-            name=self.child.display_name, level=self.settings.revision_level, subject=test["subject"],
+            name=self.child.display_name, level=self.level, subject=test["subject"],
             date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
             summaries=summaries,
         )

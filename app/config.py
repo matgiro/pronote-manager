@@ -24,6 +24,7 @@ class Child:
     last_name: str = ""   # nom de famille : sert à choisir l'enfant si le compte parent en a plusieurs
     credentials_prefix: str = "PRONOTE"
     revision: bool = False  # interros, cours PDF résumés et questions de révision
+    level: str = ""          # « collège » ou « lycée » (réglable dans ⚙ Réglages)
 
     @property
     def username(self) -> str:
@@ -100,6 +101,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
             child_name=c.get("child_name") or None,
             credentials_prefix=c.get("credentials", "PRONOTE"),
             revision=bool(c.get("revision", False)),
+            level=str(c.get("level") or ""),
         )
         for c in raw.get("children", [])
     ]

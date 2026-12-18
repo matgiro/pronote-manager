@@ -56,6 +56,11 @@
     .sheet { margin:0; border-radius:0; page-break-after:always; max-width:none; }
     * { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   }
+  .schemas { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin-top:8px; }
+  .schema-card { margin:0; background:#fff; border-radius:16px; padding:10px 12px; border:2px solid #F5E6C8; break-inside:avoid; }
+  .schema-card figcaption { font-weight:700; color:#92400E; margin-bottom:4px; }
+  .schema-card svg { width:100%; height:auto; max-height:320px; }
+  .schema-card p { margin:6px 0 0; font-size:14px; }
 </style>
 </head>
 <body>
@@ -106,6 +111,21 @@
   <div class="part" style="background:#E8EFFD">
     <div class="ph"><div class="badge f" style="background:#1D4ED8">✓</div><h2 class="f" style="color:#1E3A8A">Ce qu'il faut savoir refaire</h2></div>
     <ul>{% for m in f.methode %}<li>{{ m | bold }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if f.schemas %}
+  <div class="part" style="background:#FFF8E6">
+    <div class="ph"><div class="badge f" style="background:#B45309">✎</div><h2 class="f" style="color:#92400E">{{ "Le schéma" if f.schemas | length == 1 else "Les schémas" }} à savoir refaire</h2></div>
+    <div class="schemas">
+      {% for d in f.schemas %}
+      <figure class="schema-card">
+        {% if d.titre %}<figcaption class="f">{{ d.titre }}</figcaption>{% endif %}
+        {{ d.svg | safe }}
+        {% if d.legende %}<p>{{ d.legende | bold }}</p>{% endif %}
+      </figure>
+      {% endfor %}
+    </div>
   </div>
   {% endif %}
 </div>

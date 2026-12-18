@@ -166,9 +166,11 @@
             {% for f in t.files if f.summary %}<div class="who">{{ f.date | frdt }} · {{ f.name }}</div><div class="md">{{ f.summary | markdown }}</div>{% endfor %}
           </details>{% endif %}
           {% if t.training %}<a class="btnv" href="/revision/{{ c.id }}/entrainement?key={{ t.key | urlencode }}">🎯 S'entraîner</a>{% endif %}
-          <form method="post" action="/revision/{{ c.id }}/questions?key={{ t.key | urlencode }}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}" style="display:inline">
-            <button type="submit" class="btnv light">{{ "↻ Refaire la fiche et les exercices" if t.training or t.fiche else "⚡ Préparer maintenant" }}</button>
-          </form>
+          {% set redo = t.training or t.fiche %}
+          <details class="redo">
+            <summary><span class="btnv light">{{ "↻ Refaire…" if redo else "⚡ Préparer maintenant…" }}</span></summary>
+            {% include "_redo_form.html" %}
+          </details>
           {% endif %}
         </div>
         {% else %}<p class="empty" style="margin-top:.7rem">Aucune interro à préparer pour l'instant.</p>{% endfor %}

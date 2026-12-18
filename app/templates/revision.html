@@ -29,6 +29,18 @@
   .test { border-top:1px solid var(--line); padding:.6rem 0; }
   .test:first-of-type { border-top:0; }
   .row { display:flex; justify-content:space-between; gap:.75rem; align-items:baseline; flex-wrap:wrap; }
+  .btnv { display:inline-block; padding:.35rem .7rem; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; cursor:pointer; }
+details.redo { display:inline-block; vertical-align:top; }
+details.redo[open] { display:block; margin-top:.5rem; }
+details.redo > summary { list-style:none; cursor:pointer; display:inline-block; }
+details.redo > summary::-webkit-details-marker { display:none; }
+.redo-form { display:grid; gap:.45rem; margin-top:.5rem; padding:.7rem; border:1px solid var(--line, #e5e7eb); border-radius:10px; background:var(--soft, #f8fafc); }
+.redo-what { display:flex; flex-wrap:wrap; gap:.4rem .9rem; }
+.redo-what label { display:flex; align-items:center; gap:.3rem; font-size:.92rem; }
+.redo-label { font-size:.85rem; color:var(--muted, #64748b); }
+.redo-form textarea { width:100%; box-sizing:border-box; font:inherit; padding:.5rem; border-radius:8px; border:1px solid var(--line, #d1d5db); }
+.redo-form button { justify-self:start; }
+.redo-label { display:grid; gap:.3rem; }
 </style>
 </head>
 <body>
@@ -45,10 +57,12 @@
     <div class="test">
       <div class="row">
         <h3>{{ t.subject }} — {{ t.date | fr_date }}</h3>
-        <form method="post" action="/revision/{{ child.id }}/questions?key={{ t.key | urlencode }}">
-          <button type="submit" {{ "disabled" if busy }}>{{ "Refaire la fiche et les exercices" if t.questions else "Préparer maintenant" }}</button>
-        </form>
       </div>
+      {% set c, redo = child, t.questions %}
+      <details class="redo">
+        <summary><span class="btnv light">{{ "↻ Refaire…" if redo else "⚡ Préparer maintenant…" }}</span></summary>
+        {% include "_redo_form.html" %}
+      </details>
       {% if t.description %}<div class="muted">{{ t.description }}</div>{% endif %}
       <div class="muted">Repérée via : {{ t.sources | join(", ") }}</div>
       {% if t.questions_error %}<div class="error">Questions non générées : {{ t.questions_error }}</div>{% endif %}

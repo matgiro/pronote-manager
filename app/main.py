@@ -25,7 +25,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from . import agenda, children as children_mod, claude, daily, fetcher, qrlogin, revision, updater as updater_mod
-from . import training as training_mod
+from . import svg as svg_mod, training as training_mod
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown, section
 from .activity import TRACKER
@@ -47,9 +47,14 @@ TEMPLATES.env.filters["section"] = section
 
 
 def _markdown(text: str | None) -> Markup:
-    # Le HTML brut est neutralisé : seul le Markdown est interprété.
-    safe = (text or "").replace("&", "&amp;").replace("<", "&lt;")
-    return Markup(md.markdown(safe, extensions=["sane_lists", "tables"]))
+    # Le HTML brut est neutralisé : seul le Markdown est interprété, plus les schémas
+    # ```svg``` de Claude, nettoyés (app/svg.py).
+    text, schemas = svg_mod.split_blocks(text or "")
+    safe = text.replace("&", "&amp;").replace("<", "&lt;")
+    html = md.markdown(safe, extensions=["sane_lists", "tables"])
+    for i, schema in enumerate(schemas):
+        html = html.replace(f"<p>@@SVG{i}@@</p>", f'<figure class="schema-box">{schema}</figure>' if schema else "")
+    return Markup(html)
 
 
 TEMPLATES.env.filters["markdown"] = _markdown
@@ -80,17 +85,27 @@ class Service:
         if client_factory is fetcher.make_client:
             client_factory = functools.partial(fetcher.make_client, tokens=self.tokens)
         self.client_factory = client_factory
-        send = lambda title, text: notify(title, text, settings.notifications)
-        self.revision = {
-            c.id: RevisionService(settings, c, send, **({"ask": ask} if ask else {}))
-            for c in settings.children if c.revision
-        }
+        self._send = lambda title, text: notify(title, text, settings.notifications)
+        self._ask_override = ask
+        self.revision: dict[str, RevisionService] = {}
+        self.sync_children()
         self.claude = claude.ClaudeSettings(settings.data_dir)
         if os.environ.get("HOME", "").startswith(str(settings.data_dir)):
             os.makedirs(os.environ["HOME"], exist_ok=True)  # Claude Code y garde sa connexion
         self.summaries = claude.SummaryCache(settings.data_dir)
         self.ask = claude.ask  # remplaçable dans les tests
         self._summary_lock = threading.Lock()
+
+    def sync_children(self) -> None:
+        """Révisions (interros, fiches…) pour les enfants qui les ont activées, après un changement des réglages."""
+        wanted = {c.id: c for c in self.settings.children if c.revision}
+        for cid in list(self.revision):
+            if cid not in wanted:
+                del self.revision[cid]
+        for cid, c in wanted.items():
+            if cid not in self.revision:
+                self.revision[cid] = RevisionService(self.settings, c, self._send,
+                                                     **({"ask": self._ask_override} if self._ask_override else {}))
 
     def today(self) -> dt.date:
         return dt.datetime.now(self.tz).date()
@@ -758,6 +773,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "members": family.members(), "agenda_url": family.agenda().get("url", ""),
             "script": agenda.script_code(family.agenda()["secret"]),
             "parent_code_set": parent_code.is_set(), "update": updater.public(),
+            "levels": children_mod.LEVELS,
         })
 
     @app.get("/api/children")
@@ -770,6 +786,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             result = service.children.save(settings, body)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
+        service.sync_children()
         service.refresh_in_background()  # nouvelle connexion avec les nouveaux réglages
         return result
 
@@ -988,15 +1005,22 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         return RedirectResponse(f"/revision/{child_id}", status_code=303)
 
     @app.post("/revision/{child_id}/questions")
-    def revision_questions(child_id: str, key: str, back: str = ""):
+    async def revision_questions(request: Request, child_id: str, key: str, back: str = ""):
+        """Préparer ou refaire la fiche et/ou les exercices d'une interro, avec une consigne ponctuelle facultative."""
         rev = _rev(child_id)
         test = next((t for t in _tests(child_id) if t["key"] == key), None)
         if test is None:
             raise HTTPException(404, "Interro inconnue")
+        form = await request.form()
+        consigne = str(form.get("consigne") or "").strip()[:2000]
+        what = str(form.get("quoi") or "tout")
+        if what not in ("tout", "fiche", "exercices"):
+            raise HTTPException(400, "Choix inconnu")
 
         def job():
             try:
-                rev.run_locked(f"Préparer maintenant ({rev.child.display_name})", lambda: rev.prepare(test))
+                rev.run_locked(f"Préparer maintenant ({rev.child.display_name})",
+                               lambda: rev.prepare(test, consigne, what))
             except Exception:
                 log.exception("Questions impossibles pour %s", key)
 

@@ -1,0 +1,12 @@
+<form class="redo-form" method="post" action="/revision/{{ c.id }}/questions?key={{ t.key | urlencode }}{% if request.url.path.startswith('/enfant/') %}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}{% endif %}">
+  <div class="redo-what" role="radiogroup" aria-label="Que refaire ?">
+    <label><input type="radio" name="quoi" value="tout" checked> Fiche et exercices</label>
+    <label><input type="radio" name="quoi" value="fiche"> La fiche seulement</label>
+    <label><input type="radio" name="quoi" value="exercices"> Les exercices seulement</label>
+  </div>
+  <label class="redo-label">Consigne pour Claude, pour cette fois seulement (facultatif)
+    <textarea name="consigne" rows="3" maxlength="2000"
+              placeholder="Ex. : insiste sur le théorème de Thalès, ajoute plus de calculs, fais des phrases plus courtes…"></textarea>
+  </label>
+  <button type="submit" class="btnv">{{ "↻ Refaire" if redo else "⚡ Préparer" }}</button>
+</form>
