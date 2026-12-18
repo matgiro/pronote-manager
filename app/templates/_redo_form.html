@@ -1,8 +1,9 @@
 <form class="redo-form" method="post" action="/revision/{{ c.id }}/questions?key={{ t.key | urlencode }}{% if request.url.path.startswith('/enfant/') %}&back={{ ('/enfant/' ~ c.id ~ '#co') | urlencode }}{% endif %}">
   <div class="redo-what" role="radiogroup" aria-label="Que refaire ?">
-    <label><input type="radio" name="quoi" value="tout" checked> Fiche et exercices</label>
-    <label><input type="radio" name="quoi" value="fiche"> La fiche seulement</label>
-    <label><input type="radio" name="quoi" value="exercices"> Les exercices seulement</label>
+    {% set both = t.use_fiches is not defined or (t.use_fiches and t.use_training) %}
+    {% if both %}<label><input type="radio" name="quoi" value="tout" checked> Fiche et exercices</label>{% endif %}
+    {% if both or t.use_fiches %}<label><input type="radio" name="quoi" value="fiche" {{ "checked" if not both }}> La fiche{{ " seulement" if both }}</label>{% endif %}
+    {% if both or t.use_training %}<label><input type="radio" name="quoi" value="exercices" {{ "checked" if not both }}> Les exercices{{ " seulement" if both }}</label>{% endif %}
   </div>
   <label class="redo-label">Consigne pour Claude, pour cette fois seulement (facultatif)
     <textarea name="consigne" rows="3" maxlength="2000"

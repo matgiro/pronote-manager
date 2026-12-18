@@ -394,7 +394,7 @@ def test_add_remove_children_and_level(settings):
         assert "lea" in service.revision and service.revision["lea"].level == "lycée"
         assert 'href="/enfant/lea"' in client.get("/").text and ">Tous<" in client.get("/").text
         # Niveau et révisions modifiables ; retirer un enfant
-        res = client.post("/api/children", json=[{**kids[0], "level": "collège", "revision": True},
+        res = client.post("/api/children", json=[{**kids[0], "level": "collège", "fiches": True},
                                                 {**kids[1], "removed": True}, {**res[2]}]).json()
         assert [k["id"] for k in res] == ["lycee", "lea"] and "college" not in service.revision
         assert service.revision["lycee"].level == "collège"
@@ -409,3 +409,47 @@ def test_add_remove_children_and_level(settings):
     app2 = create_app(fresh, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
     assert [c.id for c in fresh.children] == ["lycee", "lea"]
     assert set(app2.state.service.revision) == {"lycee", "lea"}
+
+
+def test_revision_options_per_child(settings):
+    """Trois cases par enfant : cours, fiches de révision, s'entraîner."""
+    import json as _json
+
+    prompts = []
+
+    def ask(prompt, **kw):
+        prompts.append(prompt)
+        if "Fais LA fiche" in prompt:
+            return FICHE
+        return training_json() if "entraînement en 4 niveaux" in prompt else "## Résumé\nRien."
+
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()),
+                     start_scheduler=False, ask=ask, background=False)
+    with TestClient(app) as client:
+        kids = client.get("/api/children").json()
+        college = next(k for k in kids if k["id"] == "college")
+        assert college["cours"] and college["fiches"] and college["entrainement"]  # ancienne case « revision »
+        assert 'name="cours"' in client.get("/settings").text
+        # Fiches seulement
+        client.post("/api/children", json=[{**k, "cours": False, "fiches": k["id"] == "college", "entrainement": False}
+                                           for k in kids])
+        client.post("/refresh")
+        test = client.get("/api/data").json()["children"]["college"]["tests"][0]
+        prompts.clear()
+        client.post(f"/revision/college/questions?key={test['key']}", data={"quoi": "tout"})
+        assert len(prompts) == 1 and "Fais LA fiche" in prompts[0]
+        page = client.get("/enfant/college").text
+        assert "Lire la fiche" in page and "🎯 S'entraîner" not in page and "Les cours ne sont pas activés" in page
+        assert 'value="exercices"' not in page
+        assert client.get(f"/revision/college/entrainement?key={test['key']}").status_code == 404
+        # S'entraîner seulement : la fiche déjà faite n'est plus proposée
+        client.post("/api/children", json=[{**k, "cours": True, "fiches": False, "entrainement": k["id"] == "college"}
+                                           for k in client.get("/api/children").json()])
+        prompts.clear()
+        client.post(f"/revision/college/questions?key={test['key']}", data={"quoi": "tout"})
+        made = [p for p in prompts if "Fais LA fiche" in p or "entraînement en 4 niveaux" in p]
+        assert len(made) == 1 and "entraînement en 4 niveaux" in made[0]
+        page = client.get("/enfant/college").text
+        assert "Lire la fiche" not in page and "🎯 S'entraîner" in page
+        assert client.get(f"/revision/college/fiche?key={test['key']}").status_code == 404
+        assert _json.loads(client.get("/api/children").text)[0]["cours"] is True

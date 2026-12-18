@@ -683,7 +683,10 @@ class RevisionService:
         """Fiche puis interro blanche ; une erreur sur la fiche n'empêche pas les questions.
         what : « tout », « fiche » ou « exercices » ; consigne : demande ponctuelle du parent pour cette fois."""
         subject = test["subject"].split(">")[-1].strip().capitalize()
-        do_fiche, do_training = what in ("tout", "fiche"), what in ("tout", "exercices")
+        do_fiche = what in ("tout", "fiche") and self.child.fiches
+        do_training = what in ("tout", "exercices") and self.child.entrainement
+        if not (do_fiche or do_training):
+            return
         with TRACKER.task(f"Interro de {subject} ({self.child.display_name})", total=do_fiche + do_training) as t:
             if do_fiche:
                 t.step("Fiche de révision")
@@ -811,7 +814,9 @@ class RevisionService:
         state = self.tests_state()
         for t in tests:
             entry = state.get(t["key"], {})
-            if t["date"] > horizon or entry.get("training_at") or entry.get("prepared_on") == today.isoformat():
+            done = ((not self.child.fiches or entry.get("fiche_at"))
+                    and (not self.child.entrainement or entry.get("training_at")))
+            if t["date"] > horizon or done or entry.get("prepared_on") == today.isoformat():
                 continue
             state.setdefault(t["key"], {})["prepared_on"] = today.isoformat()  # pas de nouvel essai avant demain
             self._save_tests(state)

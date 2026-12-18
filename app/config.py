@@ -13,6 +13,16 @@ from pathlib import Path
 import yaml
 
 
+FEATURES = ("cours", "fiches", "entrainement")
+
+
+def set_features(child, cours=None, fiches=None, entrainement=None) -> None:
+    """Options de révision d'un enfant. Une option non précisée reprend l'ancienne case unique « revision »."""
+    for name, value in zip(FEATURES, (cours, fiches, entrainement)):
+        setattr(child, name, bool(child.revision if value is None else value))
+    child.revision = any(getattr(child, name) for name in FEATURES)
+
+
 @dataclass
 class Child:
     id: str
@@ -23,8 +33,14 @@ class Child:
     first_name: str = ""  # prénom (réglable dans ⚙ Réglages)
     last_name: str = ""   # nom de famille : sert à choisir l'enfant si le compte parent en a plusieurs
     credentials_prefix: str = "PRONOTE"
-    revision: bool = False  # interros, cours PDF résumés et questions de révision
+    revision: bool = False  # au moins une des trois options ci-dessous (calculé)
     level: str = ""          # « collège » ou « lycée » (réglable dans ⚙ Réglages)
+    cours: bool | None = None         # cours récupérés et résumés, visibles par matière
+    fiches: bool | None = None        # fiches de révision avant les interros
+    entrainement: bool | None = None  # exercices « S'entraîner » avant les interros
+
+    def __post_init__(self) -> None:
+        set_features(self, self.cours, self.fiches, self.entrainement)
 
     @property
     def username(self) -> str:
@@ -101,6 +117,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
             child_name=c.get("child_name") or None,
             credentials_prefix=c.get("credentials", "PRONOTE"),
             revision=bool(c.get("revision", False)),
+            cours=c.get("cours"), fiches=c.get("fiches"), entrainement=c.get("entrainement"),
             level=str(c.get("level") or ""),
         )
         for c in raw.get("children", [])

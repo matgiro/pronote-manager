@@ -35,7 +35,7 @@
     {% endfor %}
     </div>
     <template id="kid-tpl"><fieldset data-id="" class="kid new"><legend>Nouvel enfant</legend>
-      {% set kid = {"first_name": "", "last_name": "", "ent": "ent_auvergnerhonealpe", "pronote_url": "", "level": "collège", "revision": false} %}{% include "_kid_fields.html" %}
+      {% set kid = {"first_name": "", "last_name": "", "ent": "ent_auvergnerhonealpe", "pronote_url": "", "level": "collège", "revision": false, "cours": false, "fiches": false, "entrainement": false} %}{% include "_kid_fields.html" %}
     </fieldset></template>
     <div class="row" style="margin-top:.6rem"><button type="button" id="add-kid">＋ Ajouter un enfant</button></div>
     <p class="help">Adresse Pronote : dans l'ENT, ouvre Pronote puis copie l'adresse jusqu'à <code>parent.html</code>. Le nom sert à choisir le bon enfant si le compte parent en a plusieurs.</p>
@@ -200,7 +200,9 @@ childrenForm.addEventListener("submit", async (e) => {
     ent: f.querySelector("[name=ent]").value,
     pronote_url: f.querySelector("[name=pronote_url]").value,
     level: f.querySelector("[name=level]").value,
-    revision: f.querySelector("[name=revision]").checked,
+    cours: f.querySelector("[name=cours]").checked,
+    fiches: f.querySelector("[name=fiches]").checked,
+    entrainement: f.querySelector("[name=entrainement]").checked,
   }));
   try {
     const res = await fetch("/api/children", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(items) });

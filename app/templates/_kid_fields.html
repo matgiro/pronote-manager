@@ -11,6 +11,10 @@
       <label>Adresse Pronote (espace parents)</label>
       <input name="pronote_url" value="{{ kid.pronote_url }}" placeholder="https://0380000X.index-education.net/pronote/parent.html">
       <div class="row" style="justify-content:space-between">
-        <label class="pick"><input type="checkbox" name="revision" {{ "checked" if kid.revision }}> Révisions (cours, fiches, s'entraîner)</label>
+        <div class="picks" role="group" aria-label="Aide aux révisions">
+          <label class="pick"><input type="checkbox" name="cours" {{ "checked" if kid.cours }}> 📚 Cours</label>
+          <label class="pick"><input type="checkbox" name="fiches" {{ "checked" if kid.fiches }}> 📖 Fiches de révision</label>
+          <label class="pick"><input type="checkbox" name="entrainement" {{ "checked" if kid.entrainement }}> 🎯 S'entraîner</label>
+        </div>
         <button type="button" class="kid-del">✕ Retirer</button>
       </div>

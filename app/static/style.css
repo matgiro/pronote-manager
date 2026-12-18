@@ -316,3 +316,5 @@ details.redo > summary::-webkit-details-marker { display:none; }
 .redo-label { display:grid; gap:.3rem; }
 .redo-what label { display:inline-flex !important; width:auto; margin:0; padding:0; font-weight:500; color:var(--text); }
 .redo-what input[type=radio] { width:auto !important; margin:0; flex:none; }
+.picks { display:flex; flex-wrap:wrap; gap:.4rem; }
+.picks label.pick { background:var(--soft); border-radius:999px; padding:.35rem .75rem; font-weight:500; }
