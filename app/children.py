@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .config import Child, Settings
+from .config import FEATURES, Child, Settings, set_features
 
 FIELDS = ("first_name", "last_name", "ent", "pronote_url")
 
@@ -129,8 +129,15 @@ class ChildrenStore:
                 level = str(item.get("level") or (guess_level(current) if current else "collège"))
                 if level not in LEVELS:
                     raise ValueError(f"Niveau inconnu pour {values['first_name']} : {level}")
-                revision = bool(item["revision"]) if "revision" in item else bool(current and current.revision)
-                values.update(level=level, revision=revision)
+                old = bool(item["revision"]) if "revision" in item else None
+                for name in FEATURES:
+                    if name in item:
+                        values[name] = bool(item[name])
+                    elif old is not None:
+                        values[name] = old
+                    else:
+                        values[name] = bool(current and getattr(current, name))
+                values.update(level=level, revision=any(values[n] for n in FEATURES))
                 if cid not in by_id:  # nouvel enfant
                     base = _slug(values["first_name"])
                     cid, n = base, 2
@@ -164,13 +171,17 @@ def _apply(child: Child, values: dict[str, Any]) -> None:
         child.child_name = None  # le nom + prénom suffisent pour choisir l'enfant
     if values.get("level") in LEVELS:
         child.level = values["level"]
-    if "revision" in values:
+    if any(n in values for n in FEATURES):
+        set_features(child, *(values.get(n) for n in FEATURES))
+    elif "revision" in values:  # réglages enregistrés avant les trois cases
         child.revision = bool(values["revision"])
+        set_features(child)
 
 
 def public(settings: Settings) -> list[dict[str, Any]]:
     return [
         {"id": c.id, "first_name": c.first_name or c.display_name, "last_name": c.last_name,
-         "ent": c.ent or "", "pronote_url": c.pronote_url, "revision": c.revision, "level": guess_level(c)}
+         "ent": c.ent or "", "pronote_url": c.pronote_url, "revision": c.revision, "level": guess_level(c),
+         **{n: getattr(c, n) for n in FEATURES}}
         for c in settings.children
     ]

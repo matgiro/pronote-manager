@@ -407,6 +407,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                              and f.get("kind") != "photo"]
             subject_files.sort(key=lambda f: f["date"], reverse=True)
             out.append({**t, "key": key, "subject_name": daily.pretty_subject(t["subject"]),
+                        "use_fiches": child.fiches, "use_training": child.entrainement,
                         "courses": len(subject_files), "files": subject_files[:5],
                         "summaries": sum(1 for f in subject_files if f.get("summary")),
                         "questions": rev.questions_text(key), "photos": rev.library.photos_for(key),
@@ -431,7 +432,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
 
     def _courses(child) -> list[dict] | None:
         rev = service.revision.get(child.id)
-        if rev is None:
+        if rev is None or not child.cours:
             return None
         by_subject: dict[str, list] = {}
         for f in sorted(rev.library.files(), key=lambda f: f["date"], reverse=True):
@@ -881,7 +882,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     def revision_fiche(request: Request, child_id: str, key: str):
         """Fiche de préparation d'une interro, à lire ou à imprimer."""
         rev = _rev(child_id)
-        fiche = rev.fiche(key)
+        fiche = rev.fiche(key) if rev.child.fiches else None
         if fiche is None:
             raise HTTPException(404, "Fiche pas encore préparée")
         test = next((t for t in _tests(child_id) if t["key"] == key), None) or {}
@@ -891,7 +892,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
 
     def _training_or_404(child_id: str, key: str):
         rev = _rev(child_id)
-        data = rev.training(key)
+        data = rev.training(key) if rev.child.entrainement else None
         if data is None:
             raise HTTPException(404, "Entraînement pas encore préparé")
         test = next((t for t in _tests(child_id) if t["key"] == key), None) or {"key": key, **{
