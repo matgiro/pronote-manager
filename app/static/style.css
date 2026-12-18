@@ -294,3 +294,10 @@ fieldset.kid legend { font-weight:800; padding:0 .3rem; }
 .who-card:hover { filter:brightness(1.08); }
 .who-code { margin-top:1.2rem; text-align:left; }
 .top.solo { padding-bottom:1rem; margin-bottom:1rem; }
+
+/* ---------- Schémas SVG (résumés de cours) ---------- */
+figure.schema-box { margin:.6rem 0; padding:.5rem; background:#fff; border:1px solid var(--line); border-radius:12px; text-align:center; }
+figure.schema-box svg { width:100%; max-width:440px; height:auto; color:#1d2330; }
+fieldset.kid.removed { opacity:.45; border-style:dashed; }
+fieldset.kid.removed input, fieldset.kid.removed select { pointer-events:none; }
+fieldset.kid.new { border-color:var(--accent); }

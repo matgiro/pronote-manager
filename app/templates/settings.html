@@ -17,6 +17,7 @@
     <a href="#famille">👪 Famille</a>
     <a href="#agenda">📅 Google Agenda</a>
     <a href="#claude">🤖 Claude</a>
+    <a href="#consignes">✍️ Consignes Claude</a>
     <a href="#code">🔒 Code parent</a>
     <a href="#maj">🔄 Mises à jour</a>
     <a href="#appli" class="native-only" hidden>📱 Appli</a>
@@ -26,23 +27,18 @@
 
   <form class="card set" id="enfants" autocomplete="off">
     <div class="set-h"><span class="ico">👧</span><div><h2>Enfants</h2><p class="help">Prénom, nom et adresse Pronote de chacun. Les identifiants ENT restent dans les variables de l'appli CasaOS.</p></div></div>
-    <div class="grid2">
+    <div class="grid2" id="kids">
     {% for c in children %}
     <fieldset data-id="{{ c.id }}" class="kid">
-      <legend>{{ c.first_name or c.id }}{% if c.revision %} <span class="chip">révisions</span>{% endif %}</legend>
-      <div class="row" style="margin-top:0">
-        <div style="flex:1;min-width:120px"><label>Prénom</label><input name="first_name" value="{{ c.first_name }}" required></div>
-        <div style="flex:1;min-width:120px"><label>Nom</label><input name="last_name" value="{{ c.last_name }}" placeholder="facultatif"></div>
-      </div>
-      <label>ENT</label>
-      <select name="ent">
-        {% for e in ents %}<option value="{{ e.value }}" {{ "selected" if e.value == c.ent }}>{{ e.label }}</option>{% endfor %}
-      </select>
-      <label>Adresse Pronote (espace parents)</label>
-      <input name="pronote_url" value="{{ c.pronote_url }}" placeholder="https://0380000X.index-education.net/pronote/parent.html">
+      <legend>{{ c.first_name or c.id }}</legend>
+      {% set kid = c %}{% include "_kid_fields.html" %}
     </fieldset>
     {% endfor %}
     </div>
+    <template id="kid-tpl"><fieldset data-id="" class="kid new"><legend>Nouvel enfant</legend>
+      {% set kid = {"first_name": "", "last_name": "", "ent": "ent_auvergnerhonealpe", "pronote_url": "", "level": "collège", "revision": false} %}{% include "_kid_fields.html" %}
+    </fieldset></template>
+    <div class="row" style="margin-top:.6rem"><button type="button" id="add-kid">＋ Ajouter un enfant</button></div>
     <p class="help">Adresse Pronote : dans l'ENT, ouvre Pronote puis copie l'adresse jusqu'à <code>parent.html</code>. Le nom sert à choisir le bon enfant si le compte parent en a plusieurs.</p>
     <div class="row"><button class="primary" type="submit">Enregistrer</button></div>
     <p id="children-status" class="help" role="status"></p>
@@ -131,6 +127,17 @@
     </div>
   </form>
 
+  <form class="card set" id="consignes" autocomplete="off">
+    <div class="set-h"><span class="ico">✍️</span><div><h2>Consignes pour Claude</h2><p class="help">Ajoutées à chaque demande. Exemples : « fais des phrases très courtes », « toujours un exemple chiffré », « mets les mots-clés en gras et évite les longues listes ».</p></div></div>
+    <label for="c-resume">Pour les résumés de cours</label>
+    <textarea id="c-resume" name="resume" rows="3" maxlength="2000">{{ consignes.resume or "" }}</textarea>
+    <label for="c-interro">Pour les fiches de révision et les exercices « S'entraîner »</label>
+    <textarea id="c-interro" name="interro" rows="3" maxlength="2000">{{ consignes.interro or "" }}</textarea>
+    <div class="row"><button class="primary" type="submit">Enregistrer</button>
+      <button type="button" id="c-redo">Refaire les résumés de cours avec ces consignes</button></div>
+    <p class="help" id="c-status" role="status">Les nouvelles fiches et exercices les suivront ; pour une interro déjà préparée, clique sur « Préparer maintenant ».</p>
+  </form>
+
   <form class="card set" id="code" autocomplete="off">
     <div class="set-h"><span class="ico">🔒</span><div><h2>Code parent</h2><p class="help">Affiche les réponses des exercices « S'entraîner » et efface les résultats.
       {% if parent_code_set %}<b class="okt">Code enregistré ✓</b>{% else %}<b class="badt">Pas encore de code</b>{% endif %}</p></div></div>
@@ -198,11 +205,13 @@ const childrenForm = document.getElementById("enfants"), childrenStatus = docume
 childrenForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const items = [...childrenForm.querySelectorAll("fieldset.kid")].map((f) => ({
-    id: f.dataset.id,
+    id: f.dataset.id, removed: f.classList.contains("removed"),
     first_name: f.querySelector("[name=first_name]").value,
     last_name: f.querySelector("[name=last_name]").value,
     ent: f.querySelector("[name=ent]").value,
     pronote_url: f.querySelector("[name=pronote_url]").value,
+    level: f.querySelector("[name=level]").value,
+    revision: f.querySelector("[name=revision]").checked,
   }));
   try {
     const res = await fetch("/api/children", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(items) });
@@ -210,8 +219,23 @@ childrenForm.addEventListener("submit", async (e) => {
     if (!res.ok) throw new Error(data.detail || res.statusText);
     childrenStatus.style.color = "";
     childrenStatus.textContent = "Enregistré ✓ Récupération Pronote relancée avec ces réglages.";
+    if (items.some((i) => i.removed || !i.id)) setTimeout(() => location.reload(), 1200);
   } catch (err) { childrenStatus.style.color = "var(--bad)"; childrenStatus.textContent = err.message; }
 });
+const bindKid = (f) => {
+  const del = f.querySelector(".kid-del");
+  del.onclick = () => {
+    if (f.classList.contains("new")) return f.remove();
+    f.classList.toggle("removed");
+    del.textContent = f.classList.contains("removed") ? "↺ Garder" : "✕ Retirer";
+  };
+};
+document.querySelectorAll("#kids fieldset.kid").forEach(bindKid);
+document.getElementById("add-kid").onclick = () => {
+  const kids = document.getElementById("kids");
+  kids.appendChild(document.getElementById("kid-tpl").content.cloneNode(true));
+  const f = kids.lastElementChild; bindKid(f); f.querySelector("[name=first_name]").focus();
+};
 const pcForm = document.getElementById("code"), pcStatus = document.getElementById("pc-status");
 pcForm.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -315,6 +339,24 @@ document.getElementById("ag-test").onclick = async (e) => {
     agShow("Le script répond ✓ Agenda : " + d.calendar); agState.textContent = "relié ✓"; agState.className = "okt";
   } catch (err) { agShow(err.message, true); }
   e.target.disabled = false;
+};
+// Consignes pour Claude
+const cf = document.getElementById("consignes"), cStatus = document.getElementById("c-status");
+cf.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await fetch("/api/consignes", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ resume: cf.resume.value, interro: cf.interro.value }) });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    cStatus.style.color = ""; cStatus.textContent = "Consignes enregistrées ✓";
+  } catch (err) { cStatus.style.color = "var(--bad)"; cStatus.textContent = err.message; }
+});
+document.getElementById("c-redo").onclick = async (e) => {
+  e.target.disabled = true;
+  try {
+    const r = await fetch("/api/consignes/refaire", { method: "POST" }); const d = await r.json();
+    cStatus.style.color = ""; cStatus.textContent = d.count + " résumé(s) à refaire : 5 sont refaits tout de suite, les autres aux mises à jour suivantes (toutes les 30 min).";
+  } catch (err) { cStatus.style.color = "var(--bad)"; cStatus.textContent = err.message; }
 };
 // Mises à jour (CasaOS)
 const upStatus = document.getElementById("up-status");

@@ -53,7 +53,7 @@ Règles :
 - "trous_choix" : exactement 10 phrases avec UN seul trou noté ___, 3 ou 4 choix dont la bonne réponse ;
 - "trous_libres" : exactement 10 autres phrases avec UN seul trou ___, "reponses" = les écritures acceptées (1 à 3 mots) ;
 - "redaction" : exactement 5 questions de cours, "elements" = 1 à 3 idées attendues, "exemple" = une réponse modèle en phrases ;
-- tout en français, du plus facile au plus difficile dans chaque niveau."""
+- tout en français, du plus facile au plus difficile dans chaque niveau.{instructions}"""
 
 GRADE_PROMPT = """Tu corriges les réponses de {name}, élève de {level}, à des questions de {subject}.
 La consigne était : « Réponds par des phrases complètes, avec une majuscule et un point. »

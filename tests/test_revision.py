@@ -320,3 +320,79 @@ def test_activity_progress(settings):
         assert interro["detail"] == "Fiche de révision" and interro["total"] == 2
         assert running["Révisions de Lucas"]["detail"] == "Fiches et interros blanches"
         assert 'id="activity"' in client.get("/").text
+
+
+def test_schemas_and_parent_instructions(settings):
+    """Schémas SVG (nettoyés) dans les fiches et les résumés ; consignes du parent ajoutées aux demandes à Claude."""
+    import json as _json
+
+    from app.svg import sanitize
+
+    bad = '<svg viewBox="0 0 10 10" onload="x()"><script>alert(1)</script><circle cx="5" cy="5" r="4" fill="url(javascript:x)"/>' \
+          '<image href="http://x/y.png"/><text x="1" y="9">A</text></svg>'
+    clean = sanitize(bad)
+    assert "script" not in clean and "onload" not in clean and "image" not in clean and "javascript" not in clean
+    assert 'viewBox="0 0 10 10"' in clean and "<circle" in clean and ">A</text>" in clean
+    assert sanitize("pas un svg") == "" and sanitize("<svg><g>") == ""
+
+    svg = '<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><polygon points="40,260 360,260 40,40" fill="none" stroke="#1D4ED8" stroke-width="2"/><text x="20" y="280" font-size="16">A</text></svg>'
+    fiche = _json.loads(FICHE[FICHE.index("{"):FICHE.rindex("}") + 1])
+    fiche["schemas"] = [{"titre": "Triangle rectangle en A", "svg": svg, "legende": "L'angle droit est en **A**."},
+                        {"titre": "Vide", "svg": "rien"}]
+    prompts = []
+
+    def ask(prompt, **kw):
+        prompts.append(prompt)
+        if "Fais LA fiche" in prompt:
+            return _json.dumps(fiche)
+        if "fiche de révision en français" in prompt:
+            return "## L'essentiel\nPythagore.\n\n```svg\n" + svg + "\n```\n"
+        return training_json()
+
+    (settings.data_dir / "consignes-claude.json").write_text(_json.dumps({"resume": "Phrases très courtes.", "interro": "Toujours un exemple chiffré."}))
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()),
+                     start_scheduler=False, ask=ask, background=False)
+    with TestClient(app) as client:
+        client.post("/refresh")
+        test = client.get("/api/data").json()["children"]["college"]["tests"][0]
+        client.post(f"/revision/college/questions?key={test['key']}")
+        page = client.get(f"/revision/college/fiche?key={test['key']}").text
+        assert "Triangle rectangle en A" in page and "<polygon" in page and "Vide" not in page
+        assert "<b>A</b>" in page
+        summary_prompts = [p for p in prompts if "fiche de révision en français" in p]
+        assert summary_prompts and all("Phrases très courtes." in p and "```svg" in p for p in summary_prompts)
+        assert all("Toujours un exemple chiffré." in p for p in prompts if "Fais LA fiche" in p or "entraînement en 4 niveaux" in p)
+        assert any("élève de collège" in p for p in prompts)
+        child = client.get("/enfant/college").text
+        assert 'class="schema-box"' in child and "<polygon" in child
+
+
+def test_add_remove_children_and_level(settings):
+    app = create_app(settings, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    service = app.state.service
+    with TestClient(app) as client:
+        kids = client.get("/api/children").json()
+        assert [k["level"] for k in kids] == ["lycée", "collège"]
+        assert "Ajouter un enfant" in client.get("/settings").text
+        new = {"first_name": "Léa", "last_name": "", "ent": "", "pronote_url": "https://z/pronote/parent.html",
+               "level": "lycée", "revision": True}
+        res = client.post("/api/children", json=kids + [new]).json()
+        assert [k["id"] for k in res] == ["lycee", "college", "lea"]
+        assert "lea" in service.revision and service.revision["lea"].level == "lycée"
+        assert 'href="/enfant/lea"' in client.get("/").text and ">Tous<" in client.get("/").text
+        # Niveau et révisions modifiables ; retirer un enfant
+        res = client.post("/api/children", json=[{**kids[0], "level": "collège", "revision": True},
+                                                {**kids[1], "removed": True}, {**res[2]}]).json()
+        assert [k["id"] for k in res] == ["lycee", "lea"] and "college" not in service.revision
+        assert service.revision["lycee"].level == "collège"
+        assert client.post("/api/children", json=[{**k, "removed": True} for k in res]).status_code == 400
+        assert client.post("/api/children", json=[{**res[0], "level": "fac"}]).status_code == 400
+
+    # Repris au redémarrage
+    from app.config import Child, Settings
+    fresh = Settings(children=[Child(id="lycee", display_name="A", pronote_url="https://x"),
+                               Child(id="college", display_name="B", pronote_url="https://y", revision=True)],
+                     data_dir=settings.data_dir)
+    app2 = create_app(fresh, client_factory=lambda c: FakeClient(dt.date.today()), start_scheduler=False)
+    assert [c.id for c in fresh.children] == ["lycee", "lea"]
+    assert set(app2.state.service.revision) == {"lycee", "lea"}

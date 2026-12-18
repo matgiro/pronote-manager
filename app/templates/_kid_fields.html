@@ -1,0 +1,16 @@
+      <div class="row" style="margin-top:0">
+        <div style="flex:1;min-width:120px"><label>Prénom</label><input name="first_name" value="{{ kid.first_name }}" required></div>
+        <div style="flex:1;min-width:120px"><label>Nom</label><input name="last_name" value="{{ kid.last_name }}" placeholder="facultatif"></div>
+      </div>
+      <div class="row" style="margin-top:0">
+        <div style="flex:1;min-width:120px"><label>Niveau</label>
+          <select name="level">{% for l in levels %}<option value="{{ l }}" {{ "selected" if l == kid.level }}>{{ l | capitalize }}</option>{% endfor %}</select></div>
+        <div style="flex:2;min-width:160px"><label>ENT</label>
+          <select name="ent">{% for e in ents %}<option value="{{ e.value }}" {{ "selected" if e.value == kid.ent }}>{{ e.label }}</option>{% endfor %}</select></div>
+      </div>
+      <label>Adresse Pronote (espace parents)</label>
+      <input name="pronote_url" value="{{ kid.pronote_url }}" placeholder="https://0380000X.index-education.net/pronote/parent.html">
+      <div class="row" style="justify-content:space-between">
+        <label class="pick"><input type="checkbox" name="revision" {{ "checked" if kid.revision }}> Révisions (cours, fiches, s'entraîner)</label>
+        <button type="button" class="kid-del">✕ Retirer</button>
+      </div>
