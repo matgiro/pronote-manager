@@ -27,6 +27,17 @@ Les données viennent de [pronotepy](https://github.com/bain3/pronotepy), une
 bibliothèque non officielle : un changement de Pronote ou de l'ENT peut casser
 la connexion jusqu'à la mise à jour de la bibliothèque.
 
+## Installation sur un NAS (Synology, QNAP) ou un mini PC
+
+1. Crée un dossier `pronote-manager` avec un sous-dossier `data` appartenant à
+   l'utilisateur 1000 (`sudo chown -R 1000:1000 data`), et copie-y
+   `docker-compose.yml`.
+2. Lance-le (Container Manager › Projet, Container Station, ou
+   `docker compose up -d`). Au premier démarrage, l'appli crée elle-même
+   `data/config.yaml` : aucun fichier de configuration à écrire.
+3. Ouvre `http://<IP>:8085` › ⚙ Réglages : enfants et adresses Pronote,
+   connexion par QR code, Claude.
+
 ## Installation facile avec CasaOS (recommandée, comme Rameur)
 
 Aucune ligne de commande :

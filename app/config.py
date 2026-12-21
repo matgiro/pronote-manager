@@ -6,11 +6,14 @@ l'environnement (fichier .env passé à Docker).
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+log = logging.getLogger(__name__)
 
 
 FEATURES = ("cours", "fiches", "entrainement")
@@ -102,9 +105,52 @@ def _env(name: str) -> str:
     return value
 
 
+DEFAULT_CONFIG = """\
+# Créé automatiquement par Pronote manager au premier démarrage.
+# Tout se règle dans l'appli (⚙ Réglages) : prénoms, adresses Pronote, connexion par QR code, Claude.
+# Ce fichier ne sert qu'aux réglages avancés (fréquence, heure du résumé du soir…).
+timezone: Europe/Paris
+refresh_minutes: 30      # mise à jour toutes les N minutes
+summary_time: "19:00"    # heure du résumé du soir
+
+children:
+  - id: enfant1          # prénom et adresse Pronote à renseigner dans ⚙ Réglages › Enfants
+    first_name: "Enfant 1"
+    pronote_url: ""
+    ent: ""
+"""
+
+PLACEHOLDER_CHILD = {"id": "enfant1", "first_name": "Enfant 1", "pronote_url": "", "ent": ""}
+
+
+def ensure_config(path: Path, data_dir: Path) -> Path | None:
+    """Renvoie le config.yaml à lire, en le créant s'il n'existe pas.
+
+    Essaie l'emplacement demandé, puis <data_dir>/config.yaml (toujours modifiable par l'appli :
+    par exemple quand Docker a monté un dossier à la place d'un fichier absent).
+    None : aucun emplacement modifiable, la configuration par défaut est utilisée en mémoire."""
+    candidates = [path / "config.yaml" if path.is_dir() else path, Path(data_dir) / "config.yaml"]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    for candidate in candidates:
+        try:
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(DEFAULT_CONFIG, encoding="utf-8")
+        except OSError:
+            continue
+        log.info("config.yaml absent : créé dans %s", candidate)
+        return candidate
+    log.warning("config.yaml absent et impossible à créer : configuration par défaut")
+    return None
+
+
 def load_settings(path: str | os.PathLike | None = None) -> Settings:
     path = Path(path or os.environ.get("PRONOTE_CONFIG", "config.yaml"))
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data_dir_env = os.environ.get("PRONOTE_DATA_DIR")
+    found = ensure_config(path, Path(data_dir_env or "data"))
+    text = found.read_text(encoding="utf-8") if found else DEFAULT_CONFIG
+    raw = yaml.safe_load(text) or {}
 
     children = [
         Child(
@@ -112,7 +158,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
             display_name=c.get("display_name") or c.get("first_name") or str(c["id"]),
             first_name=str(c.get("first_name") or ""),
             last_name=str(c.get("last_name") or ""),
-            pronote_url=c["pronote_url"],
+            pronote_url=str(c.get("pronote_url") or ""),
             ent=c.get("ent", "ent_auvergnerhonealpe") or None,
             child_name=c.get("child_name") or None,
             credentials_prefix=c.get("credentials", "PRONOTE"),
@@ -120,10 +166,8 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
             cours=c.get("cours"), fiches=c.get("fiches"), entrainement=c.get("entrainement"),
             level=str(c.get("level") or ""),
         )
-        for c in raw.get("children", [])
+        for c in (raw.get("children") or [PLACEHOLDER_CHILD])
     ]
-    if not children:
-        raise RuntimeError("config.yaml doit déclarer au moins un enfant")
 
     n = raw.get("notifications", {}) or {}
     mail_to = os.environ.get("MAIL_TO") or n.get("mail_to") or []
@@ -153,7 +197,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         informations_days=int(raw.get("informations_days", 14)),
         informations_max=int(raw.get("informations_max", 40)),
         auto_summary=bool(raw.get("auto_summary", True)),
-        data_dir=Path(os.environ.get("PRONOTE_DATA_DIR") or raw.get("data_dir", "data")),
+        data_dir=Path(data_dir_env or raw.get("data_dir", "data")),
         notifications=notifications,
         tests_days=int(rev.get("tests_days", 21)),
         courses_days=int(rev.get("courses_days", 0)),

@@ -532,3 +532,39 @@ def test_read_also_in_pronote(settings):
         assert len(fakes.MARKED) == n
         # Pas de marquage pour l'autre enfant (lycée) tant qu'il n'a rien coché
         assert service.push_reads(settings.children[0]) == 0
+
+
+def test_config_created_when_missing(tmp_path, monkeypatch):
+    """Sans config.yaml, l'appli en crée un (dans data/ si l'emplacement prévu n'est pas modifiable)."""
+    from app.config import load_settings
+
+    monkeypatch.setenv("PRONOTE_DATA_DIR", str(tmp_path / "data"))
+    readonly = tmp_path / "config"
+    readonly.mkdir()  # Docker crée un dossier à la place d'un fichier absent
+    settings = load_settings(readonly / "config.yaml")
+    assert [c.id for c in settings.children] == ["enfant1"]
+    assert settings.children[0].pronote_url == ""
+    created = (readonly / "config.yaml").is_file() or (tmp_path / "data" / "config.yaml").is_file()
+    assert created
+    # Deuxième démarrage : le fichier créé est relu
+    assert [c.id for c in load_settings(readonly / "config.yaml").children] == ["enfant1"]
+
+
+def test_config_without_children_gets_placeholder(tmp_path, monkeypatch):
+    from app.config import load_settings
+
+    monkeypatch.setenv("PRONOTE_DATA_DIR", str(tmp_path))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("refresh_minutes: 15\n", encoding="utf-8")
+    settings = load_settings(cfg)
+    assert settings.refresh_minutes == 15
+    assert [c.id for c in settings.children] == ["enfant1"]
+
+
+def test_missing_pronote_url_gives_clear_error():
+    import pytest
+    from app import fetcher
+    from app.config import Child
+
+    with pytest.raises(RuntimeError, match="Réglages"):
+        fetcher.make_client(Child(id="enfant1", display_name="Enfant 1", pronote_url="", ent=None))
