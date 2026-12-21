@@ -29,9 +29,8 @@ la connexion jusqu'à la mise à jour de la bibliothèque.
 
 ## Installation sur un NAS (Synology, QNAP) ou un mini PC
 
-1. Crée un dossier `pronote-manager` avec un sous-dossier `data` appartenant à
-   l'utilisateur 1000 (`sudo chown -R 1000:1000 data`), et copie-y
-   `docker-compose.yml`.
+1. Crée un dossier `pronote-manager` et copie-y `docker-compose.yml` (le
+   sous-dossier `data` est créé et ses droits réglés au démarrage).
 2. Lance-le (Container Manager › Projet, Container Station, ou
    `docker compose up -d`). Au premier démarrage, l'appli crée elle-même
    `data/config.yaml` : aucun fichier de configuration à écrire.

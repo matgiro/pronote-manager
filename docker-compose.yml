@@ -1,6 +1,6 @@
 # Compatible CasaOS, Synology (Container Manager › Projet), QNAP (Container Station) et docker compose.
 # Seul le dossier data est nécessaire : config.yaml y est créé au premier démarrage et tout le
-# reste se règle dans l'appli (⚙ Réglages). Le dossier data doit appartenir à l'utilisateur 1000.
+# reste se règle dans l'appli (⚙ Réglages). Le dossier data est créé et réglé automatiquement.
 name: pronote-manager
 services:
   pronote:
