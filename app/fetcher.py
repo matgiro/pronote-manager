@@ -26,6 +26,9 @@ def make_client(child: Child, tokens=None) -> pronotepy.ParentClient:
     client = qrlogin.token_client(child, tokens) if tokens is not None else None
     if client is not None:
         return select_child(client, child)
+    if not child.pronote_url:
+        raise RuntimeError("Adresse Pronote à renseigner dans ⚙ Réglages › Enfants, "
+                           "puis connexion par QR code")
     ent_fn = None
     if child.ent:
         ent_fn = getattr(ent_module, child.ent, None)

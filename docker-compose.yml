@@ -1,19 +1,25 @@
-# Compatible CasaOS : App Store > Custom Install > Import (docker compose).
+# Compatible CasaOS, Synology (Container Manager › Projet), QNAP (Container Station) et docker compose.
+# Seul le dossier data est nécessaire : config.yaml y est créé au premier démarrage et tout le
+# reste se règle dans l'appli (⚙ Réglages). Le dossier data est créé et réglé automatiquement.
 name: pronote-manager
 services:
   pronote:
-    build: .
     image: ghcr.io/matgiro/pronote-manager:latest
     container_name: pronote-manager
     restart: unless-stopped
-    env_file: .env
     environment:
       TZ: Europe/Paris
+      # Résumé du soir (facultatif) : notification ntfy ou e-mail
+      # NTFY_URL: "http://192.168.1.10:8090/pronote"
+      # SMTP_HOST: "smtp.gmail.com"
+      # SMTP_PORT: "587"
+      # SMTP_USER: ""
+      # SMTP_PASSWORD: ""
+      # MAIL_TO: ""
     ports:
       - "8085:8000"
     volumes:
-      - /DATA/AppData/pronote-manager/config.yaml:/config/config.yaml:ro
-      - /DATA/AppData/pronote-manager/data:/data
+      - ./data:/data
 
 x-casaos:
   main: pronote

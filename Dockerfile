@@ -16,8 +16,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 
-RUN useradd --system --uid 1000 pronote && mkdir -p /data /config && chown pronote /data
-USER pronote
+COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN useradd --system --uid 1000 --user-group pronote && mkdir -p /data /config && chown pronote:pronote /data \
+ && chmod +x /usr/local/bin/docker-entrypoint.sh
+# Démarre en root le temps de rendre /data modifiable, puis l'appli tourne en utilisateur pronote
+ENTRYPOINT ["docker-entrypoint.sh"]
 
 EXPOSE 8000
 HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
