@@ -328,6 +328,7 @@ details.redo > summary::-webkit-details-marker { display:none; }
 .vac-subj { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.5rem; } .tagc.off { opacity:.45; }
 .vac-head { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.2rem .8rem; background:var(--vac-soft); color:var(--vac); border-radius:12px; padding:.6rem .8rem; }
 .vac-h { margin:1.2rem 0 .5rem; font-size:1rem; text-transform:none; letter-spacing:0; color:var(--text); }
+.rev-day { color:var(--vac); margin-top:1.1rem; }
 .rev form { margin:0; } .rev button.check { padding:0; background:none; border-color:var(--vac); color:#fff; line-height:1; font-weight:900; cursor:pointer; }
 .rev button.check.on { background:#0f766e; border-color:#0f766e; } .rev.revdone .grow { opacity:.5; }
 .rev .course { border-top:0; }

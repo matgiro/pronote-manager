@@ -212,6 +212,8 @@ def program(data: dict[str, Any], holiday: Holiday, since: dt.date | None, files
         }
         out.append({"key": test["key"], "subject": name, "test": test, "exam": tests[0] if tests else None,
                     "files": courses, "first_lesson": first})
-    # Les interros d'abord, puis les matières qui ont des cours à revoir
-    out.sort(key=lambda r: (r["exam"]["date"] if r["exam"] else "9", not r["files"], subject_key(r["subject"])))
+    # Dans l'ordre du premier cours de la rentrée ; à la fin, les matières sans cours cette semaine-là
+    for r in out:
+        r["day"] = (r["first_lesson"] or (r["exam"] or {}).get("date") or "")[:10]
+    out.sort(key=lambda r: (r["day"] or "9", r["first_lesson"] or "9", subject_key(r["subject"])))
     return out

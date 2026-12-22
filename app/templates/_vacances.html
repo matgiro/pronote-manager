@@ -4,14 +4,15 @@
 <h3 class="vac-h">📝 Devoirs de la semaine de la rentrée</h3>
 {% if not v.homework %}<p class="empty">{{ "Tout est fait ✓" if v.homework_done else "Aucun devoir donné pour l'instant dans Pronote." }}</p>{% endif %}
 {% include "_homework.html" %}
-<h3 class="vac-h">📚 Révisions, matière par matière{% if v.revisions %} <span class="who">{{ v.revisions | length - v.revisions_todo }}/{{ v.revisions | length }} faites</span>{% endif %}</h3>
+<h3 class="vac-h">📚 Révisions, par jour du premier cours{% if v.revisions %} <span class="who">{{ v.revisions | length - v.revisions_todo }}/{{ v.revisions | length }} faites</span>{% endif %}</h3>
 {% for r in v.revisions %}
+{% if loop.first or r.day_label != loop.previtem.day_label %}<div class="daytitle rev-day">{{ r.day_label or "Pas de cours la semaine de la rentrée" }}</div>{% endif %}
 <div class="item rev {{ 'revdone' if r.done }}">
   <form method="post" action="/vacances/{{ c.id }}/revu?key={{ r.key | urlencode }}&back={{ here | urlencode }}{{ '&undo=1' if r.done }}">
     <button type="submit" class="check {{ 'on' if r.done }}" aria-label="{{ 'Remettre à réviser' if r.done else 'Marquer comme révisé' }} : {{ r.subject_name }}">{{ "✓" if r.done }}</button></form>
   <div class="grow">
     <span class="tagc" style="background:{{ r.color }}">{{ r.subject_name }}</span>{% if r.exam %}<span class="tag">Interro {{ r.exam_label }}</span>{% endif %}
-    {% if r.first %}<span class="who">· 1er cours {{ r.first }}</span>{% endif %}
+    {% if r.hour %}<span class="who">· cours à {{ r.hour }}</span>{% endif %}
     {% if r.exam and r.exam.description %}<div class="x">{{ r.exam.description }}</div>{% endif %}
     {% if r.files %}
     <details class="course"><summary><span class="who">▸ {{ r.files | length }} cours à revoir</span></summary>
