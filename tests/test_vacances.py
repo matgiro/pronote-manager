@@ -128,7 +128,7 @@ def test_pages_and_revisions(settings, noel):
             assert "Devoirs de la semaine de la rentrée" in page and "Reprise lundi 4 janvier" in page
             assert "Lire Candide" in page and "Workbook p. 12" in page and "Trop loin" not in page
             assert "Vacances de Noël" in page
-            assert "Interro jeudi 07/01" in page and "Vie de classe" not in page.split("Révisions, matière")[1].split('id="p-')[0]
+            assert "Interro jeudi 07/01" in page and "Vie de classe" not in page.split("Révisions, par jour")[1].split('id="p-')[0]
         assert "3 devoirs pour la semaine de la rentrée" in client.get("/").text
 
         fiches = [p for p in asked if "LA fiche de révision" in p]
@@ -146,7 +146,7 @@ def test_pages_and_revisions(settings, noel):
         assert "Français" in client.get("/summary").text.split("Lucas")[1].split("Révisions à faire")[1]
         client.post("/vacances/college/revu", params={"key": key})
         assert "Français" not in client.get("/summary").text.split("Lucas")[1].split("Révisions à faire")[1].split("\n")[0]
-        assert "1/" in client.get("/enfant/college").text.split("Révisions, matière")[1][:120]
+        assert "1/" in client.get("/enfant/college").text.split("Révisions, par jour")[1][:120]
         client.post("/vacances/college/revu", params={"key": key, "undo": "1"})
 
         assert "zone A" in client.get("/settings").text
@@ -156,6 +156,15 @@ def test_pages_and_revisions(settings, noel):
     again = Settings(children=settings.children, data_dir=settings.data_dir)
     vacances.ZoneStore(settings.data_dir).apply(again)
     assert again.zone == "aucune"
+
+
+def test_revisions_grouped_by_first_lesson(settings):
+    data = fetcher.fetch_child(settings.children[0], settings, today=NOEL, client_factory=lambda c: HolidayClient(NOEL))
+    data["lessons"].append({**data["lessons"][0], "subject": "SVT", "start": "2027-01-04T08:00:00"})
+    holiday = vacances.current("A", NOEL)
+    rows = [(r["day"], r["subject"]) for r in vacances.program(data, holiday, None, [])]
+    assert rows[:3] == [("2027-01-04", "SVT"), ("2027-01-04", "HISTOIRE-GEOGRAPHIE"), ("2027-01-05", "MATHEMATIQUES")]
+    assert all(day == "" for day, _ in rows[3:]) and ("", "FRANCAIS") in rows
 
 
 def test_back_to_normal_after_holidays(settings, monkeypatch):
