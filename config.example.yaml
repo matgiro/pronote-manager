@@ -1,5 +1,6 @@
 # Copier en config.yaml (sur CasaOS : /DATA/AppData/pronote-manager/config.yaml)
 timezone: Europe/Paris
+zone: auto               # vacances scolaires : auto (selon l'établissement), A, B, C ou aucune
 refresh_minutes: 30      # fréquence de mise à jour
 summary_time: "19:00"    # heure du résumé quotidien
 homework_days: 7         # devoirs affichés sur N jours

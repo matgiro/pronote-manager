@@ -30,8 +30,8 @@ EXERCISES = [
 ]
 BY_ID = {e["id"]: e for e in EXERCISES}
 
-PROMPT = """Tu prépares {name}, élève de {level}, à une interrogation de {subject} le {date}.
-Ce que dit Pronote sur cette interro : {description}
+PROMPT = """Tu prépares {name}, élève de {level}, {goal}.
+Précisions : {description}
 
 Voici le contenu des cours de {subject} à réviser :
 

@@ -12,6 +12,20 @@
       {% if not full %}<a class="more" href="/enfant/{{ c.id }}#obs" data-go="obs">Voir le détail →</a>{% endif %}
     </div>
     {% endif %}
+    {% if c.holiday %}{% set v = c.holiday %}
+    <div class="tile vac wide">
+      <h3>🏖 {{ v.name }} <span class="chip">reprise {{ v.back | fr_date }}</span></h3>
+      <div class="vac-cols">
+        <div><b>{{ v.homework | length }} devoir{{ "s" if v.homework | length > 1 }} pour la semaine de la rentrée</b>
+          {% if v.homework %}<ul class="list">{% for h in v.homework[:6] %}<li><span>{{ h.subject_name }}<br><span class="who">{{ h.description | truncate(90) }}</span></span><span class="chip">{{ h.day }}</span></li>{% endfor %}</ul>
+          {% if v.homework | length > 6 %}<div class="who">et {{ v.homework | length - 6 }} de plus</div>{% endif %}
+          {% else %}<p class="empty">{{ "Tout est fait ✓" if v.homework_done else "Rien de donné pour l'instant." }}</p>{% endif %}</div>
+        <div><b>{{ v.revisions_todo }} matière{{ "s" if v.revisions_todo > 1 }} à réviser</b>
+          <div class="vac-subj">{% for r in v.revisions %}<span class="tagc {{ 'off' if r.done }}" style="background:{{ r.color }}">{{ "✓ " if r.done }}{{ r.subject_name }}{{ " · interro" if r.exam }}</span>{% endfor %}</div></div>
+      </div>
+      <a class="more" href="/enfant/{{ c.id }}#hw" data-go="hw">Devoirs et révisions →</a>
+    </div>
+    {% endif %}
     <div class="tile msg wide">
       <h3>✉ Messages
         <span class="seg">{% for k, label in [("veille", "Veille"), ("jour", "Aujourd'hui")] %}<button type="button" data-view="{{ k }}" class="{{ 'on' if c.defaults.messages == k }}">{{ label }}</button>{% endfor %}</span>
@@ -47,7 +61,7 @@
 
     <div class="tile time">
       <h3>🕗 Horaires
-        <span class="seg">{% for k, label in [("jour", "Auj."), ("demain", "Demain")] %}<button type="button" data-view="{{ k }}" class="{{ 'on' if c.defaults.horaires == k }}">{{ label }}</button>{% endfor %}</span>
+        <span class="seg">{% for k, label in [("jour", "Auj."), ("demain", "Rentrée" if c.holiday else "Demain")] %}<button type="button" data-view="{{ k }}" class="{{ 'on' if c.defaults.horaires == k }}">{{ label }}</button>{% endfor %}</span>
       </h3>
       {% for k in ["jour", "demain"] %}{% set n = c.horaires[k] %}
       <div class="view" data-view="{{ k }}" {{ "hidden" if c.defaults.horaires != k }}>

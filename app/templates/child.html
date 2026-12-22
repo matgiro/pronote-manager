@@ -48,13 +48,13 @@
     {% if student %}
     <nav class="sections three">
       <button type="button" data-s="tt"><big>🗓</big>Planning</button>
-      <button type="button" data-s="hw"><big>📝</big>Devoirs</button>
+      <button type="button" data-s="hw"><big>📝</big>{{ "Rentrée" if c.holiday else "Devoirs" }}</button>
       <button type="button" data-s="co"><big>📚</big>Cours</button>
     </nav>
     {% else %}
     <nav class="sections {{ 'six' if obs }}">
       <button type="button" data-s="msg"><big>✉</big>Messages</button>
-      <button type="button" data-s="hw"><big>📝</big>Devoirs</button>
+      <button type="button" data-s="hw"><big>📝</big>{{ "Rentrée" if c.holiday else "Devoirs" }}</button>
       <button type="button" data-s="gr"><big>⭐</big>Notes</button>
       <button type="button" data-s="tt"><big>🗓</big>Horaires</button>
       <button type="button" data-s="co"><big>📚</big>Cours</button>
@@ -85,18 +85,7 @@
     {% endif %}
     {# ---------- Devoirs ---------- #}
     <div class="panel" id="p-hw"><div class="box">
-      {% for g in c.homework_groups %}
-      <div class="daytitle {{ 'soon' if g.soon }}">{{ g.label }}</div>
-      {% for h in g["items"] %}
-      <div class="item {{ 'done' if h.done }}">
-        <div class="check"></div>
-        <div class="grow">
-          <span class="tagc" style="background:{{ h.color }}">{{ h.subject_name }}</span>{% if h.test %}<span class="tag">Interro</span>{% endif %}
-          <div class="x">{{ h.description }}</div>
-        </div>
-      </div>
-      {% endfor %}
-      {% else %}<p class="empty">Aucun devoir dans les prochains jours.</p>{% endfor %}
+      {% if c.holiday %}{% include "_vacances.html" %}{% else %}{% include "_homework.html" %}{% endif %}
     </div></div>
 
     {% if not student %}
@@ -118,12 +107,13 @@
     {% endif %}
     {# ---------- Horaires ---------- #}
     <div class="panel" id="p-tt"><div class="box">
-      {% set first = c.defaults.horaires %}
+      {% set open_day = 2 if c.defaults.horaires == 'demain' and not c.holiday else 1 %}
+      {% if c.holiday %}<div class="daytitle">Semaine de la rentrée</div>{% endif %}
       <div class="days">
-        {% for d in c.timetable %}<button type="button" data-day="{{ d.iso }}" class="{{ 'on' if (first == 'demain' and loop.index == 2) or (first != 'demain' and loop.first) }}">{{ d.short }}</button>{% endfor %}
+        {% for d in c.timetable %}<button type="button" data-day="{{ d.iso }}" class="{{ 'on' if loop.index == open_day }}">{{ d.short }}</button>{% endfor %}
       </div>
       {% for d in c.timetable %}
-      <div class="tday" data-day="{{ d.iso }}" {{ "hidden" if not ((first == 'demain' and loop.index == 2) or (first != 'demain' and loop.first)) }}>
+      <div class="tday" data-day="{{ d.iso }}" {{ "hidden" if not (loop.index == open_day) }}>
         <div class="daytitle">{{ d.label | capitalize }}</div>
         {% for l in d.lessons %}
         <div class="lesson {{ 'cancel' if l.canceled }}">
@@ -237,7 +227,7 @@
 (function () {
   const buttons = document.querySelectorAll(".sections button");
   function show(s) {
-    if (!document.getElementById("p-" + s)) s = "{{ 'tt' if student else ('obs' if obs and c.observations_recent else 'hw') }}";
+    if (!document.getElementById("p-" + s)) s = "{{ ('hw' if c.holiday else 'tt') if student else ('obs' if obs and c.observations_recent else 'hw') }}";
     buttons.forEach((b) => b.classList.toggle("on", b.dataset.s === s));
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("on", p.id === "p-" + s));
   }

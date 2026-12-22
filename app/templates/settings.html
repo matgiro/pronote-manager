@@ -14,6 +14,7 @@
   <nav class="set-nav" aria-label="Sections des réglages">
     <a href="#enfants">👧 Enfants</a>
     <a href="#pronote">🔑 Connexion Pronote</a>
+    <a href="#vacances">🏖 Vacances scolaires</a>
     <a href="#famille">👪 Famille</a>
     <a href="#agenda">📅 Google Agenda</a>
     <a href="#claude">🤖 Claude</a>
@@ -66,6 +67,17 @@
     <p class="help">Dans Pronote sur le PC (espace parents), clique sur l'icône <b>QR code</b> en haut, choisis un code à 4 chiffres,
       fais une capture du QR code et envoie-la ici dans les 10 minutes.</p>
   </div>
+
+  <form class="card set" id="vacances">
+    <div class="set-h"><span class="ico">🏖</span><div><h2>Vacances scolaires</h2><p class="help">Pendant les vacances, l'appli affiche les devoirs de la semaine de la rentrée et les révisions de chaque matière.</p></div></div>
+    <label for="zone">Zone</label>
+    <select id="zone" name="zone">
+      {% for value, label in [("auto", "Automatique, selon l'établissement"), ("A", "Zone A"), ("B", "Zone B"), ("C", "Zone C"), ("aucune", "Ne pas tenir compte des vacances")] %}<option value="{{ value }}" {{ "selected" if value == zone }}>{{ label }}</option>{% endfor %}
+    </select>
+    <div id="zones">{% for z in zones %}<p class="help"><b>{{ z.name }}</b> : {% if z.zone %}zone {{ z.zone }}{% if z.next %} · {{ z.next }}{% endif %}{% elif zone == "aucune" %}vacances ignorées{% else %}<span class="badt">zone non reconnue, choisis-la ci-dessus</span>{% endif %}</p>{% endfor %}</div>
+    <div class="row"><button class="primary" type="submit">Enregistrer</button></div>
+    <p id="zone-status" class="help" role="status"></p>
+  </form>
 
   <form class="card set" id="famille" autocomplete="off">
     <div class="set-h"><span class="ico">👪</span><div><h2>Famille</h2><p class="help">Les personnes que l'appli peut inviter aux rendez-vous créés dans Google Agenda.</p></div></div>
@@ -283,6 +295,18 @@ document.getElementById("test").onclick = async (e) => {
 };
 </script>
 <script>
+// Vacances scolaires
+document.getElementById("vacances").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const st = document.getElementById("zone-status");
+  try {
+    const res = await fetch("/api/vacances", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ zone: document.getElementById("zone").value }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    location.reload();
+  } catch (err) { st.style.color = "var(--bad)"; st.textContent = err.message; }
+});
 // Famille
 const fam = document.getElementById("famille"), famStatus = document.getElementById("fam-status"), list = document.getElementById("members");
 const bindDel = (row) => row.querySelector(".del").onclick = () => row.remove();

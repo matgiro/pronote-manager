@@ -5,7 +5,8 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from .summary import JOURS, format_day, next_school_day
+from . import vacances
+from .summary import JOURS, format_day
 
 
 def stable_key(prefix: str, *parts: Any) -> str:
@@ -57,9 +58,9 @@ def day_messages(data: dict[str, Any], day: dt.date) -> list[dict[str, Any]]:
     return [m for m in received_messages(data, day) if m["date"][:10] == iso]
 
 
-def next_day(data: dict[str, Any], today: dt.date) -> dict[str, Any]:
-    """Horaires du prochain jour d'école."""
-    return schedule(data, next_school_day(today))
+def next_day(data: dict[str, Any], today: dt.date, zone: str = "") -> dict[str, Any]:
+    """Horaires du prochain jour d'école (après les vacances de la zone s'il y en a)."""
+    return schedule(data, vacances.next_school_day(zone, today))
 
 
 def schedule(data: dict[str, Any], day: dt.date) -> dict[str, Any]:
@@ -231,13 +232,15 @@ def recent_average(data: dict[str, Any]) -> str | None:
     return f"{sum(values) / len(values):.1f}".replace(".", ",")
 
 
-def timetable(data: dict[str, Any], today: dt.date, tests: list[dict]) -> list[dict[str, Any]]:
-    """Jours d'école de la semaine affichée, avec les cours colorés par matière."""
+def timetable(data: dict[str, Any], today: dt.date, tests: list[dict],
+              start: dt.date | None = None, end: dt.date | None = None) -> list[dict[str, Any]]:
+    """Jours d'école de la semaine affichée, avec les cours colorés par matière.
+    start, end : semaine de la rentrée, affichée pendant les vacances."""
     test_keys = {(t["date"], " ".join(t["subject"].lower().split())) for t in tests}
     days = []
     for i in range(7):
-        day = today + dt.timedelta(days=i)
-        if day.weekday() >= 5:
+        day = (start or today) + dt.timedelta(days=i)
+        if day.weekday() >= 5 or (end and day > end):
             continue
         iso = day.isoformat()
         lessons = []

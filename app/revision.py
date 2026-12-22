@@ -466,8 +466,8 @@ Prépare une interro blanche en français, en Markdown :
 Appuie-toi uniquement sur les cours fournis. Réponds uniquement avec l'interro blanche."""
 
 
-FICHE_PROMPT = """Tu prépares {name}, élève de {level}, à une interrogation de {subject} le {date}.
-Ce que dit Pronote sur cette interro : {description}
+FICHE_PROMPT = """Tu prépares {name}, élève de {level}, {goal}.
+Précisions : {description}
 
 Voici le contenu des derniers cours de {subject} (photos ajoutées par le parent d'abord, puis du plus récent au plus ancien) :
 
@@ -539,6 +539,16 @@ def consigne_text(text: str | None) -> str:
     return f"\n\nConsigne du parent pour cette fois, à suivre en priorité (sans sortir du format demandé) :\n{text}" if text else ""
 
 
+def goal_text(test: dict) -> str:
+    """Ce que l'élève prépare : une interro, ou les révisions des vacances."""
+    if test.get("holiday"):
+        return f"à la reprise des cours de {test['subject']} le {_fr_date(test['date'])}, avec ses révisions des {test['holiday']}"
+    return f"à une interrogation de {test['subject']} le {_fr_date(test['date'])}"
+
+
+HOLIDAY_SUBJECTS_PER_RUN = 2  # matières préparées au plus par passage pendant les vacances (quota Claude)
+
+
 class RevisionService:
     """Traitement IA et notifications pour un enfant."""
 
@@ -573,8 +583,9 @@ class RevisionService:
         """Cours servant à préparer une interro : photos du parent d'abord, puis la matière."""
         photos = [f for f in self.library.photos_for(test["key"]) if f["summary"]]
         keys = {f["key"] for f in photos}
+        since = test.get("since") or ""  # révisions de vacances : cours vus depuis la reprise précédente
         courses = photos + [f for f in self.library.for_subject(test["subject"])
-                            if f["summary"] and f["key"] not in keys][:8]
+                            if f["summary"] and f["key"] not in keys and f["date"] >= since][:12 if since else 8]
         parts = []
         for f in courses:
             head = (f"### Photo du cours — {f['name']}" if f.get("kind") == "photo"
@@ -593,7 +604,7 @@ class RevisionService:
         courses, text = self._course_material(test)
         prompt = FICHE_PROMPT.format(
             name=self.child.display_name, level=self.level, subject=test["subject"],
-            date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
+            goal=goal_text(test), description=test.get("description") or "rien de précisé",
             instructions=consigne_text(consigne),
             courses=text or "(Aucun cours récupéré : fais une fiche à partir de la description de "
                                          "l'interro et du programme habituel de ce niveau, et dis-le dans la problématique.)",
@@ -621,7 +632,7 @@ class RevisionService:
         courses, text = self._course_material(test)
         prompt = training.PROMPT.format(
             name=self.child.display_name, level=self.level, subject=test["subject"],
-            date=_fr_date(test["date"]), description=test.get("description") or "rien de précisé",
+            goal=goal_text(test), description=test.get("description") or "rien de précisé",
             instructions=consigne_text(consigne),
             courses=text or "(Aucun cours récupéré : appuie-toi sur la description de l'interro et le programme habituel.)",
         )
@@ -670,6 +681,8 @@ class RevisionService:
 
     def _notify_ready(self, test: dict) -> None:
         state = self.tests_state().get(test["key"], {})
+        if test.get("holiday"):
+            return  # une matière après l'autre : pas une notification à chaque fois
         ready = [label for label, k in (("fiche", "fiche_at"), ("exercices", "training_at")) if state.get(k)]
         if not ready:
             return
@@ -687,7 +700,7 @@ class RevisionService:
         do_training = what in ("tout", "exercices") and self.child.entrainement
         if not (do_fiche or do_training):
             return
-        with TRACKER.task(f"Interro de {subject} ({self.child.display_name})", total=do_fiche + do_training) as t:
+        with TRACKER.task(f"{'Révisions' if test.get('holiday') else 'Interro'} de {subject} ({self.child.display_name})", total=do_fiche + do_training) as t:
             if do_fiche:
                 t.step("Fiche de révision")
             try:
@@ -717,7 +730,10 @@ class RevisionService:
         return path.read_text(encoding="utf-8") if path.exists() else None
 
     # ---- traitement complet
-    def process(self, tests: list[dict], today: dt.date) -> None:
+    def process(self, tests: list[dict], today: dt.date, holiday: list[dict] | None = None,
+                until: dt.date | None = None) -> None:
+        """holiday : révisions de chaque matière pendant les vacances (vacances.program) ;
+        until : les interros sont préparées en avance jusqu'à cette date (semaine de la rentrée)."""
         if not self.lock.acquire(blocking=False):
             log.info("Préparation des révisions déjà en cours pour %s", self.child.id)
             return
@@ -729,7 +745,8 @@ class RevisionService:
                     t.step("Résumés des nouveaux cours")
                     self.summarize_pending()
                     t.step("Fiches et interros blanches")
-                    self._prepare_questions(tests, today)
+                    self._prepare_questions(tests, today, until)
+                    self._prepare_holiday(holiday or [], today)
                 else:
                     log.info("Claude non configuré : pas de résumé ni de questions")
         finally:
@@ -809,8 +826,20 @@ class RevisionService:
             self.library.save()
         return done
 
-    def _prepare_questions(self, tests: list[dict], today: dt.date) -> None:
-        horizon = (today + dt.timedelta(days=self.settings.questions_days_before)).isoformat()
+    def _prepare_holiday(self, program: list[dict], today: dt.date) -> None:
+        """Fiche et exercices des matières sans interro, quelques-unes par passage, une fois
+        que tous leurs cours sont résumés. Sans cours récupéré, rien n'est inventé."""
+        ready = [r["test"] for r in program if not r["exam"] and r["files"]
+                 and all(f.get("summary") or f.get("error") for f in r["files"])
+                 and any(f.get("summary") for f in r["files"])]
+        self._prepare_questions(ready, today, limit=HOLIDAY_SUBJECTS_PER_RUN,
+                                until=max((dt.date.fromisoformat(t["date"]) for t in ready), default=None))
+
+    def _prepare_questions(self, tests: list[dict], today: dt.date, until: dt.date | None = None,
+                           limit: int | None = None) -> None:
+        last = today + dt.timedelta(days=self.settings.questions_days_before)
+        horizon = max(last, until or last).isoformat()
+        started = 0
         state = self.tests_state()
         for t in tests:
             entry = state.get(t["key"], {})
@@ -818,6 +847,9 @@ class RevisionService:
                     and (not self.child.entrainement or entry.get("training_at")))
             if t["date"] > horizon or done or entry.get("prepared_on") == today.isoformat():
                 continue
+            if limit is not None and started >= limit:
+                break
+            started += 1
             state.setdefault(t["key"], {})["prepared_on"] = today.isoformat()  # pas de nouvel essai avant demain
             self._save_tests(state)
             try:

@@ -171,6 +171,19 @@ installé, puis coller le jeton dans la page Réglages de l'appli ou dans
 `CLAUDE_CODE_OAUTH_TOKEN` du fichier `.env`. Sans jeton, les interros et les PDF
 sont quand même récupérés, sans résumé ni questions.
 
+## 7. Vacances scolaires
+
+Les vacances officielles des zones A, B et C sont intégrées jusqu'à l'été 2028
+(`app/vacances.py`, à compléter quand le calendrier suivant sera publié). La zone
+est trouvée d'après le numéro d'établissement de l'adresse Pronote ; elle se
+force dans ⚙ Réglages › Vacances scolaires ou avec `zone:` dans `config.yaml`.
+
+Pendant les vacances, l'application affiche tous les devoirs et l'emploi du temps
+de la semaine de la rentrée, plus une révision à cocher par matière. Pour les
+enfants dont les cases Cours / Fiches / S'entraîner sont cochées, elle y joint les
+cours vus depuis la reprise précédente et prépare fiches et exercices, 2 matières
+par mise à jour. Le résumé du soir suit la même logique.
+
 ## Pages utiles
 
 | Adresse | Rôle |

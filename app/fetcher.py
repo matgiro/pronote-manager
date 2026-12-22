@@ -13,7 +13,7 @@ from typing import Any, Callable
 import pronotepy
 from pronotepy import ent as ent_module
 
-from . import qrlogin
+from . import qrlogin, vacances
 from .config import Child, Settings
 
 log = logging.getLogger(__name__)
@@ -89,9 +89,22 @@ def fetch_child(
     today = today or dt.date.today()
     client = client_factory(child)
 
-    # Devoirs : d'aujourd'hui à today + homework_days
-    raw_homework = list(client.homework(today, today + dt.timedelta(days=max(settings.homework_days, settings.tests_days))))
-    homework_end = (today + dt.timedelta(days=settings.homework_days)).isoformat()
+    # Devoirs : d'aujourd'hui à today + homework_days ; pendant les vacances, jusqu'à la fin
+    # de la semaine de la rentrée
+    back_week = vacances.return_week(vacances.zone_for(child, settings), today)
+    homework_last = today + dt.timedelta(days=settings.homework_days)
+    tests_days = settings.tests_days
+    raw_homework = list(client.homework(today, today + dt.timedelta(days=max(settings.homework_days, tests_days))))
+    if back_week:
+        homework_last = max(homework_last, back_week[1])
+        days_to_end = (back_week[1] - today).days
+        if days_to_end > max(settings.homework_days, tests_days):
+            try:  # l'année suivante n'est pas toujours ouverte dans Pronote (été)
+                raw_homework = list(client.homework(today, back_week[1]))
+                tests_days = days_to_end
+            except Exception as exc:
+                log.warning("Devoirs de la rentrée non récupérés pour %s : %s", child.id, exc)
+    homework_end = homework_last.isoformat()
     homework = [
         {
             "date": hw.date.isoformat(),
@@ -134,7 +147,13 @@ def fetch_child(
 
     # Emploi du temps : aujourd'hui et les 6 jours suivants
     lessons = []
-    for lesson in client.lessons(today, today + dt.timedelta(days=6)):
+    raw_lessons = list(client.lessons(today, today + dt.timedelta(days=6)))
+    if back_week and back_week[1] > today + dt.timedelta(days=6):
+        try:  # et la semaine de la rentrée
+            raw_lessons += client.lessons(max(back_week[0], today + dt.timedelta(days=7)), back_week[1])
+        except Exception as exc:
+            log.warning("Emploi du temps de la rentrée non récupéré pour %s : %s", child.id, exc)
+    for lesson in raw_lessons:
         lessons.append(
             {
                 "day": lesson.start.date().isoformat(),
@@ -177,7 +196,7 @@ def fetch_child(
 
     extra: dict[str, Any] = {}
     try:  # interros à venir, pour chaque enfant
-        extra["tests"] = revision.find_tests(client, today, settings.tests_days, homework=raw_homework)
+        extra["tests"] = revision.find_tests(client, today, tests_days, homework=raw_homework)
     except Exception as exc:
         log.warning("Interros non récupérées pour %s : %s", child.id, exc)
         extra["tests"] = []

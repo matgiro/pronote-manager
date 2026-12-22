@@ -1,0 +1,33 @@
+{# Devoirs de la semaine de la rentrée et révisions de chaque matière. Variables : c, student #}
+{% set v = c.holiday %}{% set here = ("/eleve/" if student else "/enfant/") ~ c.id ~ "#hw" %}
+<div class="vac-head"><b>🏖 {{ v.name[:1] | upper }}{{ v.name[1:] }}</b><span>Reprise {{ v.back_label }} · {{ "demain" if v.days_left == 1 else "dans " ~ v.days_left ~ " jours" }}</span></div>
+<h3 class="vac-h">📝 Devoirs de la semaine de la rentrée</h3>
+{% if not v.homework %}<p class="empty">{{ "Tout est fait ✓" if v.homework_done else "Aucun devoir donné pour l'instant dans Pronote." }}</p>{% endif %}
+{% include "_homework.html" %}
+<h3 class="vac-h">📚 Révisions, matière par matière{% if v.revisions %} <span class="who">{{ v.revisions | length - v.revisions_todo }}/{{ v.revisions | length }} faites</span>{% endif %}</h3>
+{% for r in v.revisions %}
+<div class="item rev {{ 'revdone' if r.done }}">
+  <form method="post" action="/vacances/{{ c.id }}/revu?key={{ r.key | urlencode }}&back={{ here | urlencode }}{{ '&undo=1' if r.done }}">
+    <button type="submit" class="check {{ 'on' if r.done }}" aria-label="{{ 'Remettre à réviser' if r.done else 'Marquer comme révisé' }} : {{ r.subject_name }}">{{ "✓" if r.done }}</button></form>
+  <div class="grow">
+    <span class="tagc" style="background:{{ r.color }}">{{ r.subject_name }}</span>{% if r.exam %}<span class="tag">Interro {{ r.exam_label }}</span>{% endif %}
+    {% if r.first %}<span class="who">· 1er cours {{ r.first }}</span>{% endif %}
+    {% if r.exam and r.exam.description %}<div class="x">{{ r.exam.description }}</div>{% endif %}
+    {% if r.files %}
+    <details class="course"><summary><span class="who">▸ {{ r.files | length }} cours à revoir</span></summary>
+      {% for f in r.files %}<details class="course" style="margin-left:.6rem"><summary><span>{{ f.date | frdt }} · {{ f.name }}</span></summary>
+        <a class="pj" href="/revision/{{ c.id }}/pdf/{{ f.key }}" target="_blank" rel="noopener">📄 Ouvrir le cours</a>
+        {% if f.summary %}<div class="md">{{ f.summary | markdown }}</div>{% else %}<p class="empty">Résumé à venir.</p>{% endif %}
+      </details>{% endfor %}
+    </details>
+    {% else %}<div class="who">Relire le cahier{{ " : aucun cours récupéré dans Pronote depuis la dernière reprise" if v.active }}.</div>{% endif %}
+    {% if r.fiche %}<a class="btnv" href="/revision/{{ c.id }}/fiche?key={{ r.key | urlencode }}">📖 Lire la fiche</a>{% endif %}
+    {% if r.training %}<a class="btnv" href="/revision/{{ c.id }}/entrainement?key={{ r.key | urlencode }}">🎯 S'entraîner</a>{% endif %}
+    {% if (r.files or r.exam) and ((r.use_fiches and not r.fiche) or (r.use_training and not r.training)) %}
+    {% if r.error %}<p class="error">Préparation impossible : {{ r.error }}</p>{% else %}<div class="who">{{ "Fiche et exercices" if r.use_fiches and r.use_training else "Fiche" if r.use_fiches else "Exercices" }} en préparation, au fil des mises à jour.</div>{% endif %}
+    <form method="post" action="/revision/{{ c.id }}/questions?key={{ r.key | urlencode }}&back={{ here | urlencode }}">
+      <input type="hidden" name="quoi" value="tout"><button type="submit" class="btnv light">⚡ Préparer maintenant</button></form>
+    {% endif %}
+  </div>
+</div>
+{% else %}<p class="empty">Aucune matière trouvée dans Pronote pour l'instant.</p>{% endfor %}
