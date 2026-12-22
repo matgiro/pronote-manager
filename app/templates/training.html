@@ -58,12 +58,12 @@
 <body>
 <main>
   <div class="top">
-    <a href="{{ '/revision/' ~ child.id ~ '/entrainement?key=' ~ (key | urlencode) if ex else '/enfant/' ~ child.id ~ '#co' }}">← {{ "Les 4 niveaux" if ex else "Retour" }}</a>
+    <a href="{{ '/revision/' ~ child.id ~ '/entrainement?key=' ~ (key | urlencode) if ex else '/enfant/' ~ child.id ~ ('#hw' if '|vacances|' in key else '#co') }}">← {{ "Les 4 niveaux" if ex else "Retour" }}</a>
   </div>
   <div class="head">
     <small class="f">S'entraîner · {{ subject }}</small>
-    <h1 class="f">{{ ex.title if ex else "Prépare ton interro" }}</h1>
-    {% if test.date %}<div>Interro du {{ test.date | fr_date }}</div>{% endif %}
+    <h1 class="f">{{ ex.title if ex else ("Révise pour la rentrée" if "|vacances|" in key else "Prépare ton interro") }}</h1>
+    {% if test.date %}<div>{{ 'Reprise des cours' if '|vacances|' in key else 'Interro du' }} {{ test.date | fr_date }}</div>{% endif %}
   </div>
 
   {% if error %}<div class="err">{{ error }}</div>{% endif %}

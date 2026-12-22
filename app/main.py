@@ -25,7 +25,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from . import agenda, children as children_mod, claude, daily, fetcher, qrlogin, revision, updater as updater_mod
-from . import svg as svg_mod, training as training_mod
+from . import svg as svg_mod, training as training_mod, vacances
 from .config import Settings, load_settings
 from .render import fr_datetime, mini_markdown, section
 from .activity import TRACKER
@@ -81,6 +81,9 @@ class Service:
         self.store = Store(settings.data_dir)
         self.children = children_mod.ChildrenStore(settings.data_dir)
         self.children.apply(settings)  # prénoms, noms, ENT réglés dans ⚙ Réglages
+        self.zones = vacances.ZoneStore(settings.data_dir)
+        self.zones.apply(settings)  # zone de vacances choisie dans ⚙ Réglages
+        self.holiday_done = None  # agenda.ReadMarks des révisions cochées, fixé par create_app
         self.tokens = qrlogin.TokenStore(settings.data_dir)  # connexions par QR code
         if client_factory is fetcher.make_client:
             client_factory = functools.partial(fetcher.make_client, tokens=self.tokens)
@@ -135,10 +138,38 @@ class Service:
                 continue
             if rev:
                 # Notifications, résumés et questions : peut prendre plusieurs minutes
-                self.run(rev.process, data.get("tests", []), self.today(), background=background)
+                self.process_revisions(child, data, background)
         if self.settings.auto_summary:
             # Résumés Claude (rappelé seulement si les messages ont changé)
             self.run(self.summarize_all, background=background)
+
+    def holiday_program(self, child, data: dict) -> tuple[vacances.Holiday | None, list[dict]]:
+        """Vacances en cours pour cet enfant et ses révisions, matière par matière."""
+        zone = vacances.zone_for(child, self.settings)
+        holiday = vacances.current(zone, self.today())
+        if holiday is None:
+            return None, []
+        rev = self.revision.get(child.id)
+        return holiday, vacances.program(data, holiday, vacances.previous_back(zone, holiday),
+                                         rev.library.files() if rev else [])
+
+    def process_revisions(self, child, data: dict, background: bool = True) -> None:
+        def job():
+            holiday, program = self.holiday_program(child, data)
+            rev.process(data.get("tests", []), self.today(), program, holiday.week_end if holiday else None)
+
+        rev = self.revision[child.id]
+        self.run(job, background=background)
+
+    def summary_text(self) -> str:
+        snap, today = self.store.snapshot(), self.today()
+        revisions = {}
+        for child in self.settings.children:
+            _, program = self.holiday_program(child, snap["children"].get(child.id) or {})
+            done = self.holiday_done.get(child.id) if self.holiday_done else set()
+            revisions[child.id] = [daily.pretty_subject(r["subject"]) for r in program if r["key"] not in done]
+        zones = {c.id: vacances.zone_for(c, self.settings) for c in self.settings.children}
+        return build_summary(snap, today, zones, revisions)
 
     msg_reads = None  # agenda.ReadMarks des messages, fixé par create_app
 
@@ -279,8 +310,7 @@ class Service:
 
     def daily_summary(self) -> list[str]:
         self.refresh()
-        text = build_summary(self.store.snapshot(), self.today())
-        return send_summary(text, self.settings.notifications)
+        return send_summary(self.summary_text(), self.settings.notifications)
 
 
 def create_app(settings: Settings | None = None, client_factory=None, start_scheduler=True,
@@ -293,6 +323,8 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     obs_reads = agenda.ReadMarks(Path(settings.data_dir) / "observations-lues.json")
     msg_reads = agenda.ReadMarks(Path(settings.data_dir) / "messages-lus.json")
     service.msg_reads = msg_reads
+    holiday_done = agenda.ReadMarks(Path(settings.data_dir) / "revisions-faites.json")
+    service.holiday_done = holiday_done
     scheduler = BackgroundScheduler(timezone=service.tz)
 
     @asynccontextmanager
@@ -346,6 +378,11 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         }
         if data is None:
             return view
+        zone = vacances.zone_for(child, settings)
+        holiday, program = service.holiday_program(child, data)
+        if holiday:
+            view["defaults"]["horaires"] = "demain"  # la rentrée, pas aujourd'hui
+            view["holiday"] = _holiday_view(child, data, holiday, program, today)
         yesterday = daily.previous_day(today)
         read_msgs, events = msg_reads.get(child.id), family.events()
 
@@ -365,7 +402,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                 "veille": {"list": msgs(daily.day_messages(data, yesterday)), "label": "hier",
                            "summary": service.store.daily(snap, child.id, yesterday.isoformat())},
             },
-            "horaires": {"jour": daily.schedule(data, today), "demain": daily.next_day(data, today)},
+            "horaires": {"jour": daily.schedule(data, today), "demain": daily.next_day(data, today, zone)},
             "tests": daily.upcoming_tests(data, today, None if full else 4),
             "informations_ok": data.get("informations") is not None,
             "informations_error": data.get("informations_error"),
@@ -382,13 +419,43 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
                 "homework_groups": homework,
                 "homework_todo": sum(len(g["items"]) for g in homework if not g.get("done")),
                 "grade_rows": daily.grade_rows(data), "average": daily.recent_average(data),
-                "timetable": daily.timetable(data, today, all_tests),
+                "timetable": daily.timetable(data, today, all_tests, *((holiday.back, holiday.week_end) if holiday else ())),
                 "observations": daily.observations(data, read_ids),
                 "observations_ok": data.get("observations") is not None,
                 "prep": _prep(child, all_tests),
                 "courses": _courses(child),
             })
         return view
+
+    def _holiday_view(child, data: dict, holiday, program: list[dict], today: dt.date) -> dict:
+        """Devoirs de la semaine de la rentrée et révisions de chaque matière."""
+        rev = service.revision.get(child.id)
+        done = holiday_done.get(child.id)
+        state = rev.tests_state() if rev else {}
+        back, end = holiday.back.isoformat(), holiday.week_end.isoformat()
+        rows = []
+        for r in program:
+            key, errors = r["key"], state.get(r["key"]) or {}
+            first = r["first_lesson"]
+            rows.append({
+                "key": key, "subject_name": daily.pretty_subject(r["subject"]), "done": key in done,
+                "color": daily.SUBJECT_COLORS[daily.subject_index(r["subject"])],
+                "exam": r["exam"], "exam_label": _fr_date(r["exam"]["date"]) if r["exam"] else None,
+                "files": r["files"], "first": _fr_date(first) + " à " + first[11:16].replace(":", "h") if first else None,
+                "use_fiches": bool(rev and child.fiches), "use_training": bool(rev and child.entrainement),
+                "fiche": bool(rev and child.fiches and rev.fiche(key)),
+                "training": bool(rev and child.entrainement and rev.training(key)),
+                "error": errors.get("fiche_error") or errors.get("training_error"),
+            })
+        homework = [h for h in data.get("homework") or [] if back <= h["date"] <= end]
+        return {
+            "name": holiday.name, "back": back, "back_label": _fr_long_date(holiday.back).rsplit(" ", 1)[0],
+            "days_left": (holiday.back - today).days, "active": rev is not None,
+            "revisions": rows, "revisions_todo": sum(1 for r in rows if not r["done"]),
+            "homework": [{**h, "subject_name": daily.pretty_subject(h["subject"]), "day": _fr_date(h["date"])}
+                         for h in homework if not h["done"]],
+            "homework_done": sum(1 for h in homework if h["done"]),
+        }
 
     def _prep(child, tests: list[dict]) -> list[dict]:
         """Préparation de chaque interro à venir : cours retrouvés, questions prêtes."""
@@ -537,6 +604,33 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         _child_or_404(child_id)
         obs_reads.add(child_id, obs_id)
         return RedirectResponse(_safe_back(back, f"/enfant/{child_id}#obs"), status_code=303)
+
+    @app.post("/vacances/{child_id}/revu")
+    def mark_revision_done(child_id: str, key: str, back: str = "", undo: str = ""):
+        """Coche (ou décoche) la révision d'une matière pendant les vacances."""
+        _child_or_404(child_id)
+        (holiday_done.remove if undo else holiday_done.add)(child_id, key)
+        return RedirectResponse(_safe_back(back, f"/enfant/{child_id}#hw"), status_code=303)
+
+    @app.post("/api/vacances")
+    def save_zone(body: dict = Body(...)):
+        try:
+            service.zones.save(settings, str(body.get("zone") or ""))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        service.refresh_in_background()  # devoirs et horaires de la semaine de la rentrée
+        return {"zone": settings.zone, "children": _zones_view()}
+
+    def _zones_view() -> list[dict]:
+        """Zone de chaque enfant et ses vacances en cours ou à venir, pour ⚙ Réglages."""
+        out = []
+        for c in settings.children:
+            zone = vacances.zone_for(c, settings)
+            today = service.today()
+            h = vacances.current(zone, today) or vacances.upcoming(zone, today)
+            out.append({"name": c.first_name or c.display_name, "zone": zone,
+                        "next": f"{h.name}, du {_fr_long_date(h.start)} à la reprise le {_fr_long_date(h.back)}" if h else ""})
+        return out
 
     @app.post("/messages/{child_id}/lu")
     def mark_message_read(child_id: str, key: str, back: str = "", undo: str = ""):
@@ -774,7 +868,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
             "members": family.members(), "agenda_url": family.agenda().get("url", ""),
             "script": agenda.script_code(family.agenda()["secret"]),
             "parent_code_set": parent_code.is_set(), "update": updater.public(),
-            "levels": children_mod.LEVELS,
+            "levels": children_mod.LEVELS, "zone": settings.zone, "zones": _zones_view(),
         })
 
     @app.get("/api/children")
@@ -845,6 +939,13 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         child = service.store.snapshot()["children"].get(child_id) or {}
         return child.get("tests", [])
 
+    def _find_test(child_id: str, key: str) -> dict | None:
+        """Interro de Pronote, ou révision d'une matière pendant les vacances."""
+        child = _child_or_404(child_id)
+        data = service.store.snapshot()["children"].get(child_id) or {}
+        found = next((t for t in data.get("tests", []) if t["key"] == key), None)
+        return found or next((r["test"] for r in service.holiday_program(child, data)[1] if r["key"] == key), None)
+
     @app.get("/revision/{child_id}", response_class=HTMLResponse)
     def revision_page(request: Request, child_id: str):
         rev = _rev(child_id)
@@ -885,9 +986,9 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         fiche = rev.fiche(key) if rev.child.fiches else None
         if fiche is None:
             raise HTTPException(404, "Fiche pas encore préparée")
-        test = next((t for t in _tests(child_id) if t["key"] == key), None) or {}
+        test = _find_test(child_id, key) or {}
         return TEMPLATES.TemplateResponse(request, "fiche.html", {
-            "f": fiche, "child": rev.child, "test": test, "colors": revision.FICHE_COLORS, "soft": revision.FICHE_SOFT,
+            "f": fiche, "child": rev.child, "test": test, "key": key, "colors": revision.FICHE_COLORS, "soft": revision.FICHE_SOFT,
         })
 
     def _training_or_404(child_id: str, key: str):
@@ -895,7 +996,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
         data = rev.training(key) if rev.child.entrainement else None
         if data is None:
             raise HTTPException(404, "Entraînement pas encore préparé")
-        test = next((t for t in _tests(child_id) if t["key"] == key), None) or {"key": key, **{
+        test = _find_test(child_id, key) or {"key": key, **{
             k: data.get(k) for k in ("subject", "date")}}
         return rev, data, test
 
@@ -971,7 +1072,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     async def revision_photo(child_id: str, key: str, photos: list[UploadFile], back: str = ""):
         """Photos d'un cours prises au téléphone, ajoutées à la préparation d'une interro."""
         rev = _rev(child_id)
-        test = next((t for t in _tests(child_id) if t["key"] == key), None)
+        test = _find_test(child_id, key)
         if test is None:
             raise HTTPException(404, "Interro inconnue")
         added = 0
@@ -1002,14 +1103,14 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
     @app.post("/revision/{child_id}/process")
     def revision_process(child_id: str):
         rev = _rev(child_id)
-        service.run(rev.process, _tests(child_id), service.today(), background=background)
+        service.process_revisions(rev.child, service.store.snapshot()["children"].get(child_id) or {}, background)
         return RedirectResponse(f"/revision/{child_id}", status_code=303)
 
     @app.post("/revision/{child_id}/questions")
     async def revision_questions(request: Request, child_id: str, key: str, back: str = ""):
         """Préparer ou refaire la fiche et/ou les exercices d'une interro, avec une consigne ponctuelle facultative."""
         rev = _rev(child_id)
-        test = next((t for t in _tests(child_id) if t["key"] == key), None)
+        test = _find_test(child_id, key)
         if test is None:
             raise HTTPException(404, "Interro inconnue")
         form = await request.form()
@@ -1035,7 +1136,7 @@ def create_app(settings: Settings | None = None, client_factory=None, start_sche
 
     @app.get("/summary", response_class=PlainTextResponse)
     def summary_preview():
-        return build_summary(service.store.snapshot(), service.today())
+        return service.summary_text()
 
     @app.post("/summary/send")
     def summary_send():

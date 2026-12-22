@@ -78,6 +78,7 @@ class Notifications:
 class Settings:
     children: list[Child]
     timezone: str = "Europe/Paris"
+    zone: str = "auto"  # vacances scolaires : A, B, C, « auto » (d'après l'établissement) ou « aucune »
     refresh_minutes: int = 30
     summary_time: str = "19:00"  # HH:MM, heure locale
     homework_days: int = 7
@@ -188,6 +189,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
     return Settings(
         children=children,
         timezone=raw.get("timezone", "Europe/Paris"),
+        zone=str(raw.get("zone") or "auto"),
         refresh_minutes=int(raw.get("refresh_minutes", 30)),
         summary_time=str(raw.get("summary_time", "19:00")),
         homework_days=int(raw.get("homework_days", 7)),

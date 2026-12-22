@@ -10,6 +10,7 @@ from typing import Any
 
 import requests
 
+from . import vacances
 from .config import Notifications
 from .render import section
 
@@ -29,15 +30,23 @@ def format_day(day: dt.date) -> str:
     return f"{JOURS[day.weekday()]} {day.day:02d}/{day.month:02d}"
 
 
-def build_summary(snapshot: dict[str, Any], today: dt.date) -> str:
-    target = next_school_day(today)
-    target_iso = target.isoformat()
+def build_summary(snapshot: dict[str, Any], today: dt.date, zones: dict[str, str] | None = None,
+                  revisions: dict[str, list[str]] | None = None) -> str:
+    """zones : zone de vacances de chaque enfant ; revisions : matières à réviser pendant les vacances."""
+    zones, revisions = zones or {}, revisions or {}
     since = (today - dt.timedelta(days=1)).isoformat()
-    lines = [f"Pronote — pour {format_day(target)}"]
+    children = snapshot.get("children", {})
+    targets = {cid: vacances.next_school_day(zones.get(cid, ""), today) for cid in children}
+    lines = [f"Pronote — pour {format_day(min(targets.values(), default=next_school_day(today)))}"]
 
-    for child_id, child in snapshot.get("children", {}).items():
+    for child_id, child in children.items():
+        target_iso = targets[child_id].isoformat()
+        week = vacances.return_week(zones.get(child_id, ""), today)
+        holiday = vacances.current(zones.get(child_id, ""), today)
         lines.append("")
         lines.append(f"■ {child['display_name']}")
+        if holiday:
+            lines.append(f"  {holiday.name[0].upper()}{holiday.name[1:]} : reprise {format_day(holiday.back)}")
 
         lessons = [l for l in child.get("lessons", []) if l["start"].startswith(target_iso)]
         active = [l for l in lessons if not l["canceled"]]
@@ -51,8 +60,16 @@ def build_summary(snapshot: dict[str, Any], today: dt.date) -> str:
                 status = l.get("status") or "Annulé"
                 lines.append(f"  ⚠ {hour} {l['subject']} : {status}")
 
-        todo = [h for h in child.get("homework", []) if h["date"] == target_iso and not h["done"]]
-        if todo:
+        last_iso = week[1].isoformat() if week else target_iso
+        todo = [h for h in child.get("homework", []) if target_iso <= h["date"] <= last_iso and not h["done"]]
+        if week:
+            lines.append(f"  Devoirs de la semaine de la rentrée ({len(todo)}) :" if todo
+                         else "  Pas de devoir non fait pour la semaine de la rentrée.")
+            for h in todo:
+                lines.append(f"   - {format_day(dt.date.fromisoformat(h['date']))} · {h['subject']} : {_short(h['description'])}")
+            if revisions.get(child_id):
+                lines.append(f"  Révisions à faire : {', '.join(revisions[child_id])}")
+        elif todo:
             lines.append(f"  Devoirs à faire ({len(todo)}) :")
             for h in todo:
                 lines.append(f"   - {h['subject']} : {_short(h['description'])}")
@@ -66,11 +83,12 @@ def build_summary(snapshot: dict[str, Any], today: dt.date) -> str:
                 avg = f" (moy. classe {g['class_average']})" if g.get("class_average") else ""
                 lines.append(f"   - {g['subject']} : {g['grade']}/{g['out_of']}{avg}")
 
-        tests = [t for t in child.get("tests", []) if t["date"] <= (today + dt.timedelta(days=7)).isoformat()]
+        tests_last = max(today + dt.timedelta(days=7), week[1] if week else today).isoformat()
+        tests = [t for t in child.get("tests", []) if t["date"] <= tests_last]
         if tests:
             lines.append("  Interros à venir :")
             for t in tests:
-                when = "DEMAIN" if t["date"] == target_iso else format_day(dt.date.fromisoformat(t["date"]))
+                when = "DEMAIN" if t["date"] == target_iso and not week else format_day(dt.date.fromisoformat(t["date"]))
                 lines.append(f"   - {when} : {t['subject']}")
 
         today_iso = today.isoformat()

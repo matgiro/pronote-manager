@@ -318,3 +318,17 @@ details.redo > summary::-webkit-details-marker { display:none; }
 .redo-what input[type=radio] { width:auto !important; margin:0; flex:none; }
 .picks { display:flex; flex-wrap:wrap; gap:.4rem; }
 .picks label.pick { background:var(--soft); border-radius:999px; padding:.35rem .75rem; font-weight:500; }
+
+/* ---------- Vacances scolaires ---------- */
+.dash { --vac:#0f766e; --vac-soft:#e0f5f1; }
+@media (prefers-color-scheme: dark) { .dash { --vac:#5eead4; --vac-soft:#12332f; } }
+.tile.vac { background:var(--vac-soft); } .tile.vac h3 { color:var(--vac); } .tile.vac h3 .chip { margin-left:auto; color:var(--vac); text-transform:none; letter-spacing:0; }
+.tile.vac .list .chip { color:var(--vac); }
+.vac-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap:.8rem; }
+.vac-subj { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.5rem; } .tagc.off { opacity:.45; }
+.vac-head { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.2rem .8rem; background:var(--vac-soft); color:var(--vac); border-radius:12px; padding:.6rem .8rem; }
+.vac-h { margin:1.2rem 0 .5rem; font-size:1rem; text-transform:none; letter-spacing:0; color:var(--text); }
+.rev form { margin:0; } .rev button.check { padding:0; background:none; border-color:var(--vac); color:#fff; line-height:1; font-weight:900; cursor:pointer; }
+.rev button.check.on { background:#0f766e; border-color:#0f766e; } .rev.revdone .grow { opacity:.5; }
+.rev .course { border-top:0; }
+@media (max-width:999px) { .side-tiles .tile.vac { display:none; } }

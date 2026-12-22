@@ -1,0 +1,13 @@
+{# Devoirs regroupés par jour. Variable : c #}
+      {% for g in c.homework_groups %}
+      <div class="daytitle {{ 'soon' if g.soon }}">{{ g.label }}</div>
+      {% for h in g["items"] %}
+      <div class="item {{ 'done' if h.done }}">
+        <div class="check"></div>
+        <div class="grow">
+          <span class="tagc" style="background:{{ h.color }}">{{ h.subject_name }}</span>{% if h.test %}<span class="tag">Interro</span>{% endif %}
+          <div class="x">{{ h.description }}</div>
+        </div>
+      </div>
+      {% endfor %}
+{% else %}{% if not c.holiday %}<p class="empty">Aucun devoir dans les prochains jours.</p>{% endif %}{% endfor %}
